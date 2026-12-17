@@ -1,0 +1,32 @@
+{#- The raccoon, drawn by hand. Colours come from CSS (.r-*) so both themes work.
+    pose: "head" (logo, app icon) or "sleep" (closed eyes, for empty states). -#}
+{% macro raccoon(pose="head", cls="") %}
+<svg class="raccoon raccoon--{{ pose }} {{ cls }}" viewBox="0 0 120 72" aria-hidden="true" focusable="false">
+  <defs><clipPath id="r-above-{{ pose }}"><rect x="0" y="0" width="120" height="70"/></clipPath></defs>
+  <g clip-path="url(#r-above-{{ pose }})">
+    {# ears #}
+    <path class="r-fur" d="M27 36 Q22 9 34 7 Q43 7 51 23 Z"/>
+    <path class="r-fur" d="M93 36 Q98 9 86 7 Q77 7 69 23 Z"/>
+    <path class="r-inner" d="M31 29 Q29 15 35 13 Q40 14 45 22 Z"/>
+    <path class="r-inner" d="M89 29 Q91 15 85 13 Q80 14 75 22 Z"/>
+    {# head, pale face, forehead stripe #}
+    <ellipse class="r-fur" cx="60" cy="49" rx="36" ry="30"/>
+    <path class="r-pale" d="M25 49 Q28 31 60 33 Q92 31 95 49 Q92 70 60 74 Q28 70 25 49 Z"/>
+    <path class="r-mask" d="M57 21 Q60 19 63 21 L62.5 39 Q60 41 57.5 39 Z"/>
+    {# the mask #}
+    <path class="r-mask" d="M26 50 Q30 39 45 41 Q55 42 60 48 Q65 42 75 41 Q90 39 94 50 Q91 58 78 58 Q66 58 60 53 Q54 58 42 58 Q29 58 26 50 Z"/>
+    {% if pose == "sleep" %}
+      <path class="r-shut" d="M39 48 Q44 52.5 49 48 M71 48 Q76 52.5 81 48"/>
+    {% else %}
+      <circle class="r-pale" cx="44" cy="48.5" r="4"/><circle class="r-pale" cx="76" cy="48.5" r="4"/>
+      <circle class="r-glint" cx="45.4" cy="47.2" r="1.4"/><circle class="r-glint" cx="77.4" cy="47.2" r="1.4"/>
+    {% endif %}
+    {# nose and mouth #}
+    <ellipse class="r-mask" cx="60" cy="60" rx="4.6" ry="3.2"/>
+    <path class="r-lid" d="M60 63 V65.5 M60 65.5 Q57 68 54.5 66.5 M60 65.5 Q63 68 65.5 66.5"/>
+  </g>
+  {% if pose == "sleep" %}
+    <text class="r-zz" x="99" y="18">z</text><text class="r-zz r-zz--small" x="110" y="8">z</text>
+  {% endif %}
+</svg>
+{% endmacro %}

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Group {{ p.title or p.listings[0].domain }} – Penny Raccoon{% endblock %}
+{% block main %}
+<a class="back" href="/p/{{ p.id }}">Back to {{ p.title or p.listings[0].domain }}</a>
+<div class="narrow">
+  <h1>Group with another product</h1>
+  <p class="lead">Pick the product that's the same thing sold somewhere else. {{ p.title or "This product" }}'s shops and price
+    history move into the one you pick, which keeps its name and alerts. This product's own alert settings are dropped.</p>
+  {% if others %}
+  <form method="post" action="/p/{{ p.id }}/group" class="group-form">
+    <fieldset>
+      <legend class="visually-hidden">Group {{ p.title or "this product" }} with</legend>
+      {% for o in others %}{% set ob = o.best %}
+      <label class="group-option">
+        <input type="radio" name="into" value="{{ o.id }}" required>
+        {% if o.image_url %}<img class="thumb" src="{{ o.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
+        <span><strong>{{ o.title or o.listings[0].url }}</strong>
+          <span class="meta">{{ o.listings|map(attribute="domain")|join(", ") }}{% if ob %}<span>{{ ob.last_price|money(ob.currency) }}</span>{% endif %}</span></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    <div class="actions"><button>Group</button> <a class="btn-link" href="/p/{{ p.id }}">Cancel</a></div>
+  </form>
+  {% else %}
+  <p class="empty-note">There's no other product to group with yet. To compare shops, add the other shop's link on the product page instead.</p>
+  {% endif %}
+</div>
+{% endblock %}

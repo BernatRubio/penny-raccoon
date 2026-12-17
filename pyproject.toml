@@ -1,0 +1,35 @@
+[project]
+name = "penny-raccoon"
+version = "0.1.0"
+description = "Self-hosted price tracker"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "apprise>=2.4.0",
+    "cssselect>=1.6.0",
+    "curl-cffi>=0.17.1",
+    "extruct>=0.18.0",
+    "fastapi>=0.168.1",
+    "jinja2>=3.1.6",
+    "lxml>=6.2.1",
+    "price-parser>=0.5.1",
+    "python-multipart>=0.0.35",
+    "pyyaml>=6.0.5",
+    "sqlalchemy>=2",
+    "uvicorn>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]

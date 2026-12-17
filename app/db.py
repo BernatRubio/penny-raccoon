@@ -1,0 +1,161 @@
+import os
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
+DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'penny.db'}")
+
+engine = create_engine(DATABASE_URL)
+Session = sessionmaker(engine, expire_on_commit=False)
+
+
+@event.listens_for(engine, "connect")
+def _sqlite_pragmas(conn, _):
+    cur = conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")  # UI reads while the checker writes
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.close()
+
+
+def utcnow() -> datetime:
+    # Naive UTC everywhere: SQLite drops tzinfo on read, so mixing aware and naive would break comparisons.
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+Money = Numeric(12, 2, asdecimal=True)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Product(Base):
+    """Something you want to buy. It's sold by one or more shops (listings); alerts use the best of them."""
+
+    __tablename__ = "products"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(Text)  # None: use the first listing's own title
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_min: Mapped[int | None] = mapped_column(Integer)
+
+    # alert rules, applied to the best offer across shops
+    target_price: Mapped[Decimal | None] = mapped_column(Money)
+    drop_pct: Mapped[int | None] = mapped_column(Integer)
+    notify_stock: Mapped[bool] = mapped_column(Boolean, default=True)
+    notify_atl: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    listings: Mapped[list["Listing"]] = relationship(
+        back_populates="product", cascade="all, delete-orphan", passive_deletes=True, order_by="Listing.id"
+    )
+
+    @property
+    def title(self) -> str | None:
+        return self.name or next((l.title for l in self.listings if l.title), None)
+
+    @property
+    def image_url(self) -> str | None:
+        return next((l.image_url for l in self.listings if l.image_url), None)
+
+    @property
+    def best(self) -> "Listing | None":
+        """The cheapest shop you can buy from now; if none has stock, the cheapest known price."""
+        priced = [l for l in self.listings if l.last_price is not None]
+        buyable = [l for l in priced if l.last_in_stock is not False]
+        return min(buyable or priced, key=lambda l: l.last_price, default=None)
+
+    @property
+    def lowest_price(self) -> Decimal | None:
+        return min((l.lowest_price for l in self.listings if l.lowest_price is not None), default=None)
+
+    @property
+    def highest_price(self) -> Decimal | None:
+        return max((l.highest_price for l in self.listings if l.highest_price is not None), default=None)
+
+    @property
+    def failing(self) -> list["Listing"]:
+        return [l for l in self.listings if l.consecutive_failures]
+
+
+class Listing(Base):
+    """One shop's page for a product: where prices are actually read."""
+
+    __tablename__ = "listings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String, unique=True)
+    domain: Mapped[str] = mapped_column(String, index=True)
+    title: Mapped[str | None] = mapped_column(Text)  # the shop's own name for it
+    image_url: Mapped[str | None] = mapped_column(Text)
+    currency: Mapped[str | None] = mapped_column(String(3))
+
+    # latest known state
+    last_price: Mapped[Decimal | None] = mapped_column(Money)
+    last_in_stock: Mapped[bool | None] = mapped_column(Boolean)
+    lowest_price: Mapped[Decimal | None] = mapped_column(Money)
+    highest_price: Mapped[Decimal | None] = mapped_column(Money)
+
+    # check health
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_method: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    product: Mapped[Product] = relationship(back_populates="listings")
+    points: Mapped[list["PricePoint"]] = relationship(
+        back_populates="listing", cascade="all, delete-orphan", passive_deletes=True, order_by="PricePoint.at"
+    )
+
+
+class PricePoint(Base):
+    """One row per change of a listing's price or stock; the chart draws it as steps."""
+
+    __tablename__ = "price_points"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    price: Mapped[Decimal | None] = mapped_column(Money)
+    in_stock: Mapped[bool | None] = mapped_column(Boolean)
+
+    listing: Mapped[Listing] = relationship(back_populates="points")
+
+
+class Domain(Base):
+    """Fetch mode learned per shop: 'browser' once plain HTTP got blocked there."""
+
+    __tablename__ = "domains"
+
+    domain: Mapped[str] = mapped_column(String, primary_key=True)
+    learned_fetch_mode: Mapped[str | None] = mapped_column(String)
+
+
+class NotifyTarget(Base):
+    """An Apprise URL added in the UI (NOTIFY_URLS in the environment also counts)."""
+
+    __tablename__ = "notify_targets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+def migrate() -> None:
+    """Bring the database schema up to date (runs on every start)."""
+    from alembic import command
+    from alembic.config import Config
+
+    if DATABASE_URL.startswith("sqlite:///"):
+        Path(DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+    root = Path(__file__).resolve().parent.parent
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    command.upgrade(cfg, "head")

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% import "_verdict.html" as verdict %}
+{#- A sortable column heading: a link that sorts by it, or back to the default order when it already does. #}
+{% macro sorted_by(key, label) -%}
+  {%- set args = {"show": show} if show else {} -%}
+  {%- if sort != key %}{% set _ = args.update({"sort": key}) %}{% endif -%}
+  <a href="/{{ '?' ~ (args|urlencode) if args }}" class="sort{{ ' is-sorted' if sort == key }}"
+     title="{{ 'Back to the usual order' if sort == key else 'Sort by ' ~ label|lower }}">{{ label }}</a>
+{%- endmacro %}
+{% macro change(move, currency) -%}
+  {%- if not move %}<span class="chg">—</span>
+  {%- elif move.kind == "drop" %}<span class="chg chg--down" title="Was {{ move.old|money(currency) }}, {{ move.at|moment }}">▼ {{ move.pct|pct }}</span>
+  {%- elif move.kind == "rise" %}<span class="chg chg--up" title="Was {{ move.old|money(currency) }}, {{ move.at|moment }}">▲ {{ move.pct|pct }}</span>
+  {%- elif move.kind == "back" %}<span class="chg chg--down" title="{{ move.at|moment }}">Back in stock</span>
+  {%- else %}<span class="chg chg--up" title="{{ move.at|moment }}">Sold out</span>{% endif -%}
+{%- endmacro %}
+
+{% block main %}
+<div class="list-head">
+  <h1>Your products{% if total %} <span class="count">{{ total }}</span>{% endif %}</h1>
+  {% if total %}
+  <nav class="chips" aria-label="Filter products">
+    <a href="/{{ '?sort=' ~ sort if sort }}" class="chip"{% if not show %} aria-current="true"{% endif %}>All</a>
+    {% for key, label, n in chips if n or show == key %}
+      <a href="/?show={{ key }}{{ '&sort=' ~ sort if sort }}" class="chip chip--{{ key }}"{% if show == key %} aria-current="true"{% endif %}>{{ label }} <span class="n">{{ n }}</span></a>
+    {% endfor %}
+  </nav>
+  {% if total > 10 %}
+  <p class="find"><label class="visually-hidden" for="find">Find a product</label>
+    <input id="find" type="search" placeholder="Find a product or shop" autocomplete="off"></p>
+  {% endif %}
+  {% if not can_notify %}
+  <p class="notice">Alerts have nowhere to go yet. <a href="/settings" data-open-settings hx-boost="false">Add a notification address</a> so Raccoon can tell you when a price drops.</p>
+  {% endif %}
+  <p class="status">
+    {%- if rows|selectattr("is_new")|list %}<span class="legend"></span> Changed since your last visit ({{ since|when }}). {% endif -%}
+    {{ next_check|next_check }}
+  </p>
+  {% endif %}
+</div>
+
+{% if rows %}
+<table class="products">
+  <thead>
+    <tr>
+      <th scope="col" class="c-img"><span class="visually-hidden">Picture</span></th>
+      <th scope="col" class="c-name"{% if sort == "name" %} aria-sort="ascending"{% endif %}>{{ sorted_by("name", "Product") }}</th>
+      <th scope="col" class="c-price num"{% if sort == "price" %} aria-sort="ascending"{% endif %}>{{ sorted_by("price", "Price") }}</th>
+      <th scope="col" class="c-change num"{% if sort == "change" %} aria-sort="ascending"{% endif %}>{{ sorted_by("change", "Change") }}</th>
+      <th scope="col" class="c-cmp"{% if sort == "compared" %} aria-sort="descending"{% endif %}>{{ sorted_by("compared", "Compared") }}</th>
+      <th scope="col" class="c-alert">Alert</th>
+      <th scope="col" class="c-actions"><span class="visually-hidden">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}{% set p = r.product %}{% set best = p.best %}{% set cur = best.currency if best else p.listings[0].currency %}
+    {% set checked = p.listings|map(attribute="last_checked_at")|reject("none")|list %}
+    <tr class="{{ 'is-new' if r.is_new }}{{ ' is-problem' if p.failing }}{{ ' is-paused' if not p.enabled }}">
+      <td class="c-img">{% if p.image_url %}<img class="thumb" src="{{ p.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}</td>
+      <td class="c-name">
+        <a class="name" href="/p/{{ p.id }}">{{ p.title or p.listings[0].url.split("://")[-1] }}</a>
+        <span class="meta">
+          {% if p.listings|length == 1 %}<span>{{ p.listings[0].domain }}</span>
+          {% else %}<span>{{ p.listings|length }} shops{% if best %}, cheapest at {{ best.domain }}{% endif %}</span>{% endif %}
+          {% if p.failing|length == p.listings|length %}<span class="bad">Can't read: {{ p.failing[0].last_error }}</span>
+          {% elif p.failing %}<span class="bad">Can't read {{ p.failing|map(attribute="domain")|join(", ") }}</span>
+          {% elif not p.enabled %}<span>Paused</span>
+          {% elif best and best.last_in_stock is false %}<span>Out of stock</span>
+          {% elif not checked %}<span>Reading the page…</span>
+          {% else %}<span>Checked {{ checked|max|moment }}</span>{% endif %}
+        </span>
+      </td>
+      <td class="c-price num">{% if best %}{{ best.last_price|money(cur) }}{% endif %}</td>
+      <td class="c-change num">{{ change(r.move, cur) }}</td>
+      <td class="c-cmp">{{ verdict.tag(r.verdict, cur) }}
+        {%- if r.verdict and r.verdict.low != r.verdict.high %}<span class="low">low {{ r.verdict.low|money(cur) }}</span>{% endif %}</td>
+      <td class="c-alert">
+        <a href="/p/{{ p.id }}#alerts" class="{{ 'alert-set' if p.target_price is not none or p.drop_pct else 'alert-none' }}">
+          {%- if p.target_price is not none %}≤ {{ p.target_price|money(cur) }}{% endif -%}
+          {%- if p.target_price is not none and p.drop_pct %} or {% endif -%}
+          {%- if p.drop_pct %}drop of {{ p.drop_pct }} %{% endif -%}
+          {%- if p.target_price is none and not p.drop_pct %}Set alert{% endif -%}
+        </a>
+      </td>
+      <td class="c-actions">
+        <form method="post" action="/p/{{ p.id }}/check">
+          <input type="hidden" name="next" value="{{ request.url.path }}{{ '?' ~ request.url.query if request.url.query }}">
+          <button class="btn-small"><span class="idle">{{ "Retry" if p.failing else "Check now" }}</span><span class="busy">Checking…</span></button>
+        </form>
+        <details class="menu">
+          <summary aria-label="More actions for {{ p.title or p.listings[0].domain }}">⋯</summary>
+          <div class="menu-list">
+            <a href="{{ (best or p.listings[0]).url }}" target="_blank" rel="noreferrer noopener">Open {{ "cheapest shop" if p.listings|length > 1 else "in shop" }}</a>
+            <a href="/p/{{ p.id }}#shops">Add another shop</a>
+            <a href="/p/{{ p.id }}/group">Group with another product…</a>
+            <form method="post" action="/p/{{ p.id }}/toggle">
+              <input type="hidden" name="next" value="/{{ '?' ~ request.url.query if request.url.query }}">
+              <button>{{ "Pause checks" if p.enabled else "Resume checks" }}</button>
+            </form>
+            <form method="post" action="/p/{{ p.id }}/delete" hx-confirm="Stop tracking this product and delete its price history?">
+              <button class="danger">Remove</button>
+            </form>
+          </div>
+        </details>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif total %}
+<p class="empty">No products match this filter. <a href="/">Show all</a></p>
+{% else %}
+<div class="empty empty--first">
+  {{ raccoon("sleep") }}
+  <div>
+    <h2>Nothing tracked yet</h2>
+    <p>Paste a product link in the box above and press <strong>Track price</strong>. Raccoon checks it every few hours and tells you when it gets cheaper.</p>
+    <p class="hint">Works with Amazon, PcComponentes, MediaMarkt, El Corte Inglés and most other shops. You can paste several links at once.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

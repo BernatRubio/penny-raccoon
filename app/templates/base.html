@@ -1,0 +1,55 @@
+{% from "_raccoon.html" import raccoon %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>{% block title %}Penny Raccoon{% endblock %}</title>
+  {#- htmx ignores 4xx responses by default, which hid every validation message: swap them in like any page. #}
+  <meta name="htmx-config" content='{"responseHandling": [{"code": "204", "swap": false}, {"code": "[234]..", "swap": true}, {"code": "...", "swap": false, "error": true}]}'>
+  <meta name="theme-color" content="#ecebef" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1d1b33" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+  {#- the header logo's raccoon (generated from _raccoon.html; follows light/dark); PNG for browsers without SVG icons #}
+  <link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
+  <link rel="preload" href="/static/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/uPlot.min.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/uPlot.iife.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body hx-boost="true">
+  <header class="top">
+    <div class="top-inner">
+      <a class="logo" href="/">{{ raccoon("head") }}<span>Penny Raccoon</span></a>
+      <form class="track" method="post" action="/products" role="search" aria-label="Track a product">
+        <label class="visually-hidden" for="track-url">Product link</label>
+        <input id="track-url" name="urls" type="text" inputmode="url" autocomplete="off" required
+               placeholder="Paste a product link" value="{{ urls or '' }}">
+        <button><span class="idle">Track price</span><span class="busy">Adding…</span></button>
+      </form>
+      <nav class="nav" aria-label="Main">
+        <a href="/"{% if request.url.path == "/" or request.url.path.startswith("/p/") %} aria-current="page"{% endif %}>Products</a>
+      </nav>
+      {#- A button, not a tab: it opens the Settings panel over the current page. #}
+      <button type="button" class="settings-btn" data-open-settings aria-haspopup="dialog" aria-controls="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <span>Settings</span>
+      </button>
+    </div>
+    {% for e in errors or [] %}<p class="top-error" role="alert">{{ e }}</p>{% endfor %}
+  </header>
+  <main>{% block main %}{% endblock %}</main>
+
+  <dialog id="settings" class="sheet" aria-labelledby="settings-title">
+    <div class="sheet-head">
+      <h2 id="settings-title">Settings</h2>
+      <button type="button" class="icon-btn" data-close-settings aria-label="Close settings">×</button>
+    </div>
+    <div id="settings-body" class="sheet-body" hx-target="this" hx-swap="innerHTML"><p class="hint">Loading…</p></div>
+  </dialog>
+</body>
+</html>

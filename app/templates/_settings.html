@@ -1,0 +1,54 @@
+{#- Content of the Settings panel (the <dialog> in base.html). Every form here swaps this content in place. -#}
+<section class="settings-section" aria-labelledby="notif-title" data-settings-loaded>
+  <h3 id="notif-title">Notifications</h3>
+  <p class="hint">Where Raccoon sends price alerts. Every alert goes to all of these.</p>
+
+  {% if sent == "ok" %}<p class="flash flash--ok" role="status">Test notification sent. Check your phone or inbox.</p>
+  {% elif sent == "failed" %}<p class="flash flash--bad" role="alert">Sending failed for at least one address. Check it, then look at the app log for the reason.</p>
+  {% elif sent == "none" %}<p class="flash flash--bad" role="alert">Add an address first, then send a test.</p>{% endif %}
+
+  {% if targets or from_env %}
+  <ul class="targets">
+    {% for t in targets %}
+    <li>
+      <span><strong>{{ t.shown[0] }}</strong><span class="addr">{{ t.shown[1] }}</span></span>
+      <form hx-post="/settings/notifications/{{ t.id }}/delete" hx-confirm="Stop sending alerts to this address?">
+        <button class="btn-small danger">Remove</button>
+      </form>
+    </li>
+    {% endfor %}
+    {% for service, shown in from_env %}
+    <li>
+      <span><strong>{{ service }}</strong><span class="addr">{{ shown }}</span></span>
+      <span class="hint">Set in .env</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <form hx-post="/settings/notifications/test">
+    <button class="btn-secondary"><span class="idle">Send test notification</span><span class="busy">Sending…</span></button>
+  </form>
+  {% else %}
+  <p class="empty-note">No addresses yet, so alerts have nowhere to go. Add one below.</p>
+  {% endif %}
+
+  <form class="add-target" hx-post="/settings/notifications">
+    <label for="target-url"><strong>Add an address</strong></label>
+    <div class="inline">
+      <input id="target-url" name="url" required autocomplete="off" placeholder="ntfy://ntfy.sh/your-secret-topic"
+             value="{{ entered }}"{% if error %} aria-invalid="true" aria-describedby="target-error" autofocus{% endif %}>
+      <button>Add</button>
+    </div>
+    {% if error %}<p class="error" id="target-error" role="alert">{{ error }}</p>{% endif %}
+  </form>
+
+  <details class="examples"{% if error %} open{% endif %}>
+    <summary>Address examples</summary>
+    <dl>
+      <div><dt>ntfy (free phone app)</dt><dd><code>ntfy://ntfy.sh/a-long-random-topic</code><span>Install ntfy and subscribe to the same topic. Anyone who knows the topic can read it, so make it hard to guess.</span></dd></div>
+      <div><dt>Telegram</dt><dd><code>tgram://BOT_TOKEN/CHAT_ID</code><span>Create a bot with @BotFather and use your chat id.</span></dd></div>
+      <div><dt>Email</dt><dd><code>mailtos://your-gmail-name:app-password@gmail.com</code><span>Use an app password, not your normal one.</span></dd></div>
+      <div><dt>Gotify</dt><dd><code>gotify://your-server/APP_TOKEN</code></dd></div>
+    </dl>
+    <p class="hint">Over 100 services work. <a href="https://github.com/caronc/apprise/wiki" target="_blank" rel="noreferrer noopener">See every address format</a>. Addresses are stored in the app's database, so keep its backups private.</p>
+  </details>
+</section>

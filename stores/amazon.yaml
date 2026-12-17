@@ -1,0 +1,23 @@
+# Amazon hides prices from JSON-LD and sometimes answers plain HTTP with a captcha.
+name: Amazon
+domains: [amazon.es, amazon.de, amazon.fr, amazon.it, amazon.nl, amazon.pl, amazon.se, amazon.com.be,
+          amazon.co.uk, amazon.com, amazon.ca, amazon.com.mx, amazon.ae, amazon.sa, amazon.eg, amazon.in,
+          amzn.eu, amzn.to]  # short links from the Amazon app's share button; the fetch follows the redirect
+fetch: auto  # plain HTTP often works; the first captcha switches this shop to the browser
+canonical:
+  pattern: '/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})'
+  url: 'https://{host}/dp/{1}'
+wait_for: '#productTitle'
+selectors:
+  price:
+    - '#corePrice_feature_div .a-price .a-offscreen'
+    - '#corePriceDisplay_desktop_feature_div .a-price .a-offscreen'
+    - '#apex_desktop .a-price .a-offscreen'
+    - '#price_inside_buybox'
+    - '#tp_price_block_total_price_ww .a-offscreen'
+  title: ['#productTitle']
+  image: ['#landingImage@data-old-hires', '#landingImage@src', '#imgTagWrapperId img@src']
+  in_stock:
+    selector: '#availability'
+    out_if_contains: ['No disponible', 'Currently unavailable', 'Derzeit nicht verfügbar',
+                      'Actuellement indisponible', 'Non disponibile', 'Temporalmente sin stock']

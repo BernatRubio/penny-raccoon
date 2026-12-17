@@ -1,0 +1,42 @@
+{#- One shop of a product, a row of "Where to buy". Expects `p`, `l`, `best`, `colors`, `trends`. -#}
+{% set is_best = best and l.id == best.id and p.listings|length > 1 %}
+{% set t = trends.get(l.id) %}
+<tr class="shop{{ ' is-best' if is_best }}{{ ' is-problem' if l.consecutive_failures }}" style="--c: var(--s{{ colors[l.id] }})">
+  <td class="w-shop">
+    {#- the dot (the shop's colour in the chart) sits inside the link so it never wraps away from the name #}
+    <a class="shop-name" href="{{ l.url }}" target="_blank" rel="noreferrer noopener"><span class="shop-dot" aria-hidden="true"></span>{{ l.domain }}</a>
+    {% if is_best %}<span class="tag">cheapest</span>{% endif %}
+    <span class="meta">
+      {% if l.consecutive_failures %}<span class="bad">Can't read: {{ l.last_error }}{% if l.consecutive_failures > 1 %} ({{ l.consecutive_failures }} checks in a row){% endif %}</span>
+      {% elif not l.last_checked_at %}<span>Reading the page…</span>
+      {% else %}
+        <span>{% if l.last_in_stock is false %}Out of stock{% else %}In stock{% endif %}</span>
+        {% if l.lowest_price is not none %}<span>lowest {{ l.lowest_price|money(l.currency) }}</span>{% endif %}
+        <span>checked {{ l.last_checked_at|moment }}{% if l.last_method == "browser" %} using the browser{% endif %}</span>
+      {% endif %}
+    </span>
+  </td>
+  <td class="w-price num">{% if l.last_price is not none %}{{ l.last_price|money(l.currency) }}{% endif %}</td>
+  <td class="w-change num">
+    {%- if t and t.change is not none %}{% set c = t.change|round(1) %}
+      <span class="chg{{ ' chg--down' if c < 0 else ' chg--up' if c > 0 }}">{{ "−" if c < 0 else "+" if c > 0 }}{{ c|abs|pct }}</span>
+    {%- else %}<span class="chg">—</span>{% endif -%}
+  </td>
+  <td class="w-trend">
+    {%- if t and t.spark %}<svg class="spark" viewBox="0 0 80 20" width="80" height="20" aria-hidden="true" preserveAspectRatio="none">
+      {%- for pts in t.spark %}<polyline points="{{ pts }}"/>{% endfor %}</svg>{% endif -%}
+  </td>
+  <td class="w-actions">
+    {% if l.last_price is not none %}<a class="btn-small button-link{{ ' is-primary' if (best and l.id == best.id) and l.last_in_stock is not false }}" href="{{ l.url }}" target="_blank" rel="noreferrer noopener">{{ "Buy" if l.last_in_stock is not false else "Open" }}<span class="visually-hidden"> at {{ l.domain }}</span> <span aria-hidden="true">↗</span></a>{% endif %}
+    {% if p.listings|length > 1 %}
+    <details class="menu">
+      <summary aria-label="More actions for {{ l.domain }}">⋯</summary>
+      <div class="menu-list">
+        <form method="post" action="/p/{{ p.id }}/shops/{{ l.id }}/delete" hx-confirm="Stop following {{ l.domain }} for this product? Its price history goes too.">
+          <button class="danger">Remove {{ l.domain }}</button>
+        </form>
+      </div>
+    </details>
+    {% endif %}
+  </td>
+</tr>

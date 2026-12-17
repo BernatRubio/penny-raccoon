@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% import "_verdict.html" as verdicts %}
+{% set first = p.listings[0] %}
+{% set cur = best.currency if best else first.currency %}
+{% set reading = p.listings|selectattr("last_checked_at", "none")|list %}
+{% set checked = p.listings|map(attribute="last_checked_at")|reject("none")|list %}
+{% set v = verdict %}
+{% block title %}{{ p.title or first.domain }} – Penny Raccoon{% endblock %}
+
+{# After a failed save, show what was typed (`entered`) and mark the field that was wrong. #}
+{% macro val(name, saved) %}{{ entered[name] if name in entered else saved }}{% endmacro %}
+{% macro bad(name) %}{% if error and error.field == name %} aria-invalid="true" aria-describedby="rules-error" autofocus{% endif %}{% endmacro %}
+{% macro ticked(name, saved) %}{{ "checked" if (entered[name] if name in entered else saved) }}{% endmacro %}
+
+{% block main %}
+<a class="back" href="/">Back to your products</a>
+
+<article class="product"
+  {#- a shop that hasn't been read yet: refresh until it has #}
+  {%- if reading and not shop_error %} hx-get="/p/{{ p.id }}" hx-trigger="every 3s" hx-select="main" hx-target="main" hx-swap="outerHTML"{% endif %}>
+  <div class="product-main">
+  <div class="product-head">
+    {% if p.image_url %}<img class="thumb" src="{{ p.image_url }}" alt="" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
+    <div>
+      <h1>{{ p.title or ("A product on " ~ first.domain if first.last_checked_at else "Reading this product…") }}</h1>
+      <p class="meta">
+        <span>{{ p.listings|length }} shop{{ "s" if p.listings|length != 1 }}</span>
+        <span>Tracking since {{ (p.created_at|local).strftime("%-d %b") }}</span>
+        <span>{% if checked %}Checked {{ checked|max|moment }}{% else %}Reading the page now…{% endif %}</span>
+        <span>{% if not p.enabled %}Checks paused{% elif checked %}{{ next_check|next_check|trim(".") }}{% endif %}</span>
+      </p>
+    </div>
+    <div class="head-actions">
+      <form method="post" action="/p/{{ p.id }}/check">
+        <button class="btn-small"><span class="idle">Check now</span><span class="busy">Checking…</span></button>
+      </form>
+      <form method="post" action="/p/{{ p.id }}/toggle">
+        <button class="btn-small">{{ "Pause checks" if p.enabled else "Resume checks" }}</button>
+      </form>
+      <form method="post" action="/p/{{ p.id }}/delete" hx-confirm="Stop tracking this product and delete its price history?">
+        <button class="btn-small danger">Stop tracking</button>
+      </form>
+    </div>
+  </div>
+
+  {% if best %}{% set buyable = best.last_in_stock is not false %}
+  <section class="decision" aria-labelledby="price-now">
+    <div class="decision-main">
+      {% if v %}<p class="verdict">{{ verdicts.tag(v, cur) }} <span>{{ verdicts.sentence(v, cur) }}</span></p>
+      {% elif not buyable %}<p class="verdict"><span class="tag tag--new">Out of stock</span> <span>No shop has it right now; this was the last price</span></p>{% endif %}
+      <p class="price" id="price-now">{{ best.last_price|money(cur) }}</p>
+      {% if v and v.level %}{% set diff = best.last_price - v.avg %}
+      <p class="vs-avg">
+        {%- if diff < 0 %}<strong class="down">{{ (-diff)|money(cur) }} below average</strong>
+        {%- elif diff > 0 %}<strong>{{ diff|money(cur) }} above average</strong>
+        {%- else %}<strong>At its average price</strong>{% endif %} · average {{ v.avg|money(cur) }}</p>
+      {% endif %}
+      <p class="buy-row">
+        <a class="button{{ ' button--quiet' if not buyable }}" href="{{ best.url }}" target="_blank" rel="noreferrer noopener">{{ "Buy" if buyable else "Open" }} at {{ best.domain }} <span aria-hidden="true">↗</span></a>
+        {% if buyable and p.listings|length > 1 %}<span class="hint">Cheapest of {{ p.listings|length }} shops</span>{% endif %}
+      </p>
+    </div>
+    <div class="decision-side">
+      {% if v and v.low != v.high %}
+      <div class="rangebar">
+        <p class="label">Where today's price sits</p>
+        <div class="rangebar-track" aria-hidden="true" style="--today: {{ v.pos(v.today) }}%; --avg: {{ v.pos(v.avg) }}%"><i class="rb-avg"></i><i class="rb-today"></i></div>
+        <p class="rangebar-labels"><span>Low {{ v.low|money(cur) }}</span><span>Avg {{ v.avg|money(cur) }}</span><span>High {{ v.high|money(cur) }}</span></p>
+      </div>
+      {% endif %}
+      <a class="target{{ ' is-reached' if buyable and p.target_price is not none and best.last_price <= p.target_price }}" href="#alerts">
+        {% if p.target_price is not none %}
+          <span class="label">Your target</span>
+          <strong>≤ {{ p.target_price|money(cur) }}</strong>
+          <span>{% if not buyable %}Out of stock{% elif best.last_price <= p.target_price %}Reached at {{ best.domain }}{% else %}{{ (best.last_price - p.target_price)|money(cur) }} to go{% endif %}</span>
+        {% elif p.drop_pct %}
+          <span class="label">Your alert</span>
+          <strong>A drop of {{ p.drop_pct }}&nbsp;%</strong>
+          <span>to {{ (best.last_price * (100 - p.drop_pct) / 100)|money(cur) }} or less</span>
+        {% else %}
+          <span class="label">No target yet</span>
+          <strong>Set a target price</strong>
+          <span>Raccoon tells you when it's reached</span>
+        {% endif %}
+      </a>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="history" aria-labelledby="history-title">
+    <h2 id="history-title" class="visually-hidden">Price history</h2>
+    {% if chart %}
+    <div class="ranges" role="group" aria-label="Time range">
+      {% for days, label in [(30, "1 month"), (91, "3 months"), (365, "1 year"), (0, "All")] %}
+      <button type="button" class="range-btn" data-range="{{ days }}" aria-pressed="{{ 'true' if days == 0 else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+    <div class="chart" data-chart='{{ chart|tojson }}' role="img"
+         aria-label="Price history from {{ (p.created_at|local).strftime('%-d %b') }}: lowest {{ p.lowest_price|money(cur) }}, highest {{ p.highest_price|money(cur) }}"></div>
+    {% if chart.series|length > 1 %}{# which line is which shop: the same colours as the dots in the shops list #}
+    <p class="chart-shops">{% for sr in chart.series %}<span><i style="background: var(--s{{ sr.color }})"></i>{{ sr.label }}</span>{% endfor %}</p>
+    {% endif %}
+    <p class="chart-legend hint">Each day shows its lowest price.{% if chart.gaps %} <span class="swatch swatch--gap"></span> Shaded days: out of stock at every shop.{% endif %}</p>
+    {% else %}
+    <p class="chart-empty">The price history starts after the first successful check.</p>
+    {% endif %}
+  </section>
+
+  <section class="shops" id="shops" aria-labelledby="shops-title">
+    <h2 id="shops-title">Where to buy <span class="count">{{ p.listings|length }}</span></h2>
+    {% if p.listings|length > 1 %}<p class="hint">In stock first, cheapest on top.</p>{% endif %}
+    <table class="where">
+      <thead>
+        <tr>
+          <th scope="col">Shop</th>
+          <th scope="col" class="num">Price</th>
+          <th scope="col" class="num">30 days</th>
+          <th scope="col" class="w-trend" title="Up to the last 90 days">Trend</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for l in where %}{% include "_shop.html" %}{% endfor %}
+      </tbody>
+    </table>
+    <form class="add-shop" method="post" action="/p/{{ p.id }}/shops">
+      <label for="shop-url"><strong>Add another shop</strong> <span class="hint">Paste the same product's link from another shop to compare prices.</span></label>
+      <div class="inline">
+        <input id="shop-url" name="urls" type="text" inputmode="url" autocomplete="off" required placeholder="Paste a product link"
+               value="{{ shop_entered }}"{% if shop_error %} aria-invalid="true" aria-describedby="shop-error" autofocus{% endif %}>
+        <button><span class="idle">Add shop</span><span class="busy">Adding…</span></button>
+      </div>
+      {% if shop_error %}<p class="error" id="shop-error" role="alert">{{ shop_error }}</p>{% endif %}
+      <p class="hint">Already tracking it as a separate product? <a href="/p/{{ p.id }}/group">Group them</a>.</p>
+    </form>
+  </section>
+  </div>
+
+  <div class="product-side">
+  <form class="rules" id="alerts" method="post" action="/p/{{ p.id }}/rules">
+    <h2>Alerts and settings</h2>
+    <p class="hint">
+      {%- if p.listings|length > 1 %}Alerts look at the best price across all {{ p.listings|length }} shops. {% endif -%}
+      Alerts go to the addresses in <a href="/settings" data-open-settings hx-boost="false">Settings</a>.</p>
+    {% if error %}<p class="error" id="rules-error" role="alert">{{ error }}</p>{% elif request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+    <label class="sentence" for="target">Tell me when it's at or below
+      <span class="unit"><input id="target" name="target_price" inputmode="decimal" autocomplete="off" value="{{ val('target_price', p.target_price|amount(cur)) }}"{{ bad('target_price') }}> {{ cur|symbol }}</span></label>
+    <label class="sentence" for="drop">Tell me when it drops by
+      <span class="unit"><input id="drop" name="drop_pct" inputmode="numeric" autocomplete="off" value="{{ val('drop_pct', p.drop_pct or '') }}"{{ bad('drop_pct') }}> %
+      {%- if best %}
+        <output class="drop-to" for="drop" aria-live="polite" data-price="{{ best.last_price }}" data-currency="{{ cur or '' }}"></output>
+      {%- endif %}</span> or more in one go</label>
+    <label class="check"><input type="checkbox" name="notify_stock" value="true" {{ ticked('notify_stock', p.notify_stock) }}> Tell me when it's back in stock</label>
+    <label class="check"><input type="checkbox" name="notify_atl" value="true" {{ ticked('notify_atl', p.notify_atl) }}> Tell me about every new lowest price</label>
+    <label class="sentence" for="interval">Check every
+      <span class="unit"><input id="interval" name="interval_min" inputmode="numeric" autocomplete="off" placeholder="360" value="{{ val('interval_min', p.interval_min or '') }}"{{ bad('interval_min') }}> minutes</span></label>
+    <label class="field" for="title">Name
+      <input id="title" name="title" value="{{ val('title', p.title or '') }}"></label>
+    <div class="actions"><button>Save</button></div>
+  </form>
+  </div>
+</article>
+{% endblock %}

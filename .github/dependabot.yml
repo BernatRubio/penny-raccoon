@@ -1,0 +1,29 @@
+# Every Dependabot PR runs the full CI: tests, both arch builds and the container smoke tests.
+version: 2
+updates:
+  - package-ecosystem: docker      # base image digests
+    directories: ["/", "/browser"]
+    schedule: { interval: weekly }
+    groups:
+      base-images: { patterns: ["*"] }
+
+  - package-ecosystem: uv          # the app's uv.lock
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      python: { patterns: ["*"], update-types: [minor, patch] }
+
+  - package-ecosystem: pip         # browser/requirements.txt
+    directory: /browser
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: playwright  # camoucore needs playwright<1.63
+        versions: [">=1.63"]
+    groups:
+      browser: { patterns: ["*"] }
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }

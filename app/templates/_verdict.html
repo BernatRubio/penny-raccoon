@@ -1,0 +1,19 @@
+{#- How today's price compares with its own history (Verdict from app/history.py). Facts, never advice. -#}
+{% set LABELS = {"record": "Lowest on record", "good": "Good price", "usual": "Usual price", "high": "High price"} %}
+
+{% macro tag(v, cur) -%}
+  {%- if not v %}
+  {%- elif v.level %}<span class="tag tag--{{ v.level }}" title="Low {{ v.low|money(cur) }} · average {{ v.avg|money(cur) }} · high {{ v.high|money(cur) }}">{{ LABELS[v.level] }}</span>
+  {%- elif v.new %}<span class="tag tag--new" title="Tracked for {{ v.days }} day{{ 's' if v.days != 1 }}: comparing needs two weeks">New</span>
+  {%- else %}<span class="tag tag--new" title="Always {{ v.low|money(cur) }} so far">Steady price</span>
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro sentence(v, cur) -%}
+  {%- set tracked = v.days ~ " day" ~ ("s" if v.days != 1) ~ " tracked" -%}
+  {%- if v.level == "record" %}The lowest price in the {{ tracked }}
+  {%- elif v.level and v.today >= v.high %}The highest price in the {{ tracked }}
+  {%- elif v.level %}Cheaper than {{ v.cheaper_than_pct }}&nbsp;% of the {{ tracked }}
+  {%- elif v.new %}Not enough history yet: comparing needs two weeks of prices ({{ tracked }})
+  {%- else %}Always {{ v.low|money(cur) }} in the {{ tracked }}{% endif -%}
+{%- endmacro %}

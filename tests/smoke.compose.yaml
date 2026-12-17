@@ -1,0 +1,5 @@
+# Used by tests/smoke.sh: a known password, whatever the developer's own .env says.
+services:
+  app:
+    environment:
+      APP_PASSWORD: smoke
