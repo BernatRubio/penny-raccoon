@@ -29,9 +29,12 @@ echo "ok: app"
 
 if [[ ${1-} == --browser ]]; then
   # The app asks the browser to load one of the app's own pages: real Firefox, compose network, no internet.
+  # By IP: Firefox's HTTPS-First upgrades http://app:8000 to https, but leaves private addresses alone.
   "${dc[@]}" exec -T app python -c '
-import json, urllib.request
-r = json.load(urllib.request.urlopen("http://browser:3000/fetch?url=http://app:8000/healthz", timeout=90))
+import json, socket, urllib.request
+ip = socket.gethostbyname("app")
+url = f"http://{ip}:8000/healthz"
+r = json.load(urllib.request.urlopen(f"http://browser:3000/fetch?url={url}", timeout=90))
 assert r["status"] == 200, r
 '
   echo "ok: browser"
