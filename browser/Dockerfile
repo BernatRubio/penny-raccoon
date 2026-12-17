@@ -1,7 +1,7 @@
 # Anti-detect Firefox (Camoucat) behind a tiny HTTP fetch service (server.py). Optional: start it with
 # `docker compose --profile browser up -d`. Kept apart so the app image stays small and a browser crash
 # can't take the app down.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 LABEL org.opencontainers.image.source=https://github.com/BernatRubio/penny-raccoon
 
 ENV PIP_NO_CACHE_DIR=1 PYTHONUNBUFFERED=1 \
