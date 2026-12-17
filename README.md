@@ -37,7 +37,7 @@ One container, about 100 MB of memory, your data in a single SQLite file. Works 
 - **Knows a real deal.** Every price is compared with that product's own history: lowest on record, cheaper than 84 % of the days tracked, or a high price. Facts, not advice.
 - **Never guesses.** If a price can't be read, nothing is stored. The product is flagged with the reason in plain words, and you're told once if it keeps failing. No more "price: 0" or a captcha page saved as the product name.
 - **Light by default.** A ~300 MB image that idles at ~100 MB of RAM. The anti-detect browser for stubborn shops is an optional add-on you start only if you need it.
-- **One product, many shops.** Track the same thing at Amazon, PcComponentes and MediaMarkt; see the best price, where it is, and one alert for all of them.
+- **One product, many shops.** Track the same thing at Amazon and any other shop; see the best price, where it is, and one alert for all of them.
 - **Alerts wherever you are.** ntfy, Telegram, email, Gotify, Discord and 100+ more through [Apprise](https://github.com/caronc/apprise/wiki).
 - **Your data stays home.** No accounts, no cloud, no tracking. Fonts and scripts are served by the app itself.
 
@@ -47,7 +47,7 @@ One container, about 100 MB of memory, your data in a single SQLite file. Works 
 
 <table>
     <tr>
-        <td width="50%" align="center" valign="top"><img src="docs/screenshots/decision.png" width="400" alt="Today's price, 34,63 €, marked lowest on record and 12,25 € below average, with a Buy at amazon.es button, a bar placing it between the low and high, and the target price reached"></td>
+        <td width="50%" align="center" valign="top"><img src="docs/screenshots/decision.png" width="400" alt="Today's price, 34,63 €, marked lowest on record and 12,25 € below average, with a Buy at Amazon button, a bar placing it between the low and high, and the target price reached"></td>
         <td width="50%" valign="top"><b>The answer first</b><ul><li>Today's best price against every day tracked: <i>Lowest on record</i>, <i>Good price</i>, <i>Usual price</i> or <i>High price</i></li><li>How far it is from the average, and where it sits between the low and the high</li><li>Your target: reached, or how much to go</li><li>One button to buy at the cheapest shop</li><li>Needs two weeks of prices before it compares; until then it says so</li></ul></td>
     </tr>
 </table>
@@ -60,7 +60,7 @@ One container, about 100 MB of memory, your data in a single SQLite file. Works 
         <td width="50%" valign="top"><b>Every day's best price, per shop</b><ul><li>One line per shop, each day showing its lowest price</li><li>Hover or tap to see that day's price at every shop</li><li>Days when no shop had it in stock are shaded</li><li>The lowest price so far is marked on the line</li><li>Zoom to 1 month, 3 months, 1 year or everything</li></ul></td>
     </tr>
     <tr>
-        <td width="50%" align="center" valign="top"><img src="docs/screenshots/shops.png" width="400" alt="Where to buy: amazon.es marked cheapest at 34,63 €, down 37 % in 30 days, and mediamarkt.es at 36,99 €, each with a 90-day trend line and a Buy button"></td>
+        <td width="50%" align="center" valign="top"><img src="docs/screenshots/shops.png" width="400" alt="Where to buy: Amazon marked cheapest at 34,63 €, down 37 % in 30 days, and a second shop at 36,99 €, each with a 90-day trend line and a Buy button"></td>
         <td width="50%" valign="top"><b>Where to buy</b><ul><li>Paste another shop's link to compare, or group two products you already track</li><li>In stock first, cheapest on top, with a Buy button for each</li><li>Each shop shows its 30-day change, a 90-day trend line, stock, lowest price and last check</li><li>Each shop keeps one colour in the list, the legend and the chart</li></ul></td>
     </tr>
 </table>
@@ -117,15 +117,7 @@ All optional, in `.env`:
 
 ## Supported shops
 
-Any shop that publishes product data in its pages should work without setup. Tested:
-
-| Shop | Works | Notes |
-|---|---|---|
-| Amazon (.es, .de, .fr, .it, .co.uk, .com…) | ✅ | Bundled config. Plain requests usually work; after a captcha, it switches to the browser by itself. |
-| PcComponentes | ✅ | Product data in the page |
-| MediaMarkt (ES) | ✅ | Product data in the page |
-| El Corte Inglés | ✅ | Product data in the page |
-| Fnac (ES) | ❌ | Blocks automated visitors with a captcha (DataDome), even in the browser. Shown as *Can't read*. |
+Any shop that publishes product data in its pages (JSON-LD, microdata or meta tags) should work without setup. Amazon (.es, .de, .fr, .it, .co.uk, .com…) has a bundled config: plain requests usually work, and after a captcha it switches to the browser by itself. Shops that block automated visitors even in the browser (some DataDome setups) show as *Can't read*. For anything else, see [Adding or fixing a shop](#adding-or-fixing-a-shop).
 
 ## How a price is read
 
@@ -158,7 +150,7 @@ selectors:             # 'css' = element text, 'css@attr' = attribute; first mat
   image: ['#main-image@src']
   in_stock:
     selector: '.availability'
-    out_if_contains: ['Agotado', 'Out of stock']
+    out_if_contains: ['Out of stock', 'Sold out']
 ```
 
 ## Running it well
