@@ -208,6 +208,25 @@ async def test_a_network_error_falls_back_to_browser_without_learning_it(
         assert s.get(Domain, "shop.test") is None
 
 
+async def test_amazon_without_a_buy_box_takes_the_cheapest_offer(net, product):
+    url = "https://www.amazon.es/dp/B0BYZFH47F"
+    with Session() as s:
+        l = s.get_one(Product, product).listings[0]
+        l.url, l.domain = url, "amazon.es"
+        s.commit()
+    offers_url = checker.match_store(url, checker.STORES).offers_page(url)
+    net[url] = [Page('<html><span id="productTitle">GPU</span></html>', 200, "http")]
+    net[offers_url] = [Page(fixture_html("amazon_es_offers"), 200, "http")]
+    await checker.check_product(product)
+    p, points = load(product)
+    assert (p.last_price, p.currency, p.consecutive_failures) == (
+        Decimal("846.57"),
+        "EUR",
+        0,
+    )
+    assert points == [(Decimal("846.57"), True)]
+
+
 def test_migrate_keeps_the_app_log_level():
     # Alembic's env.py once ran fileConfig, which reset the root logger to WARNING and hid the checker's INFO logs.
     import logging

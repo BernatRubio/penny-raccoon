@@ -21,3 +21,7 @@ selectors:
     selector: '#availability'
     out_if_contains: ['No disponible', 'Currently unavailable', 'Derzeit nicht verfügbar',
                       'Actuellement indisponible', 'Non disponibile', 'Temporalmente sin stock']
+# No buy box: read the "See all buying options" panel (new offers only) and take the cheapest.
+offers:
+  url: 'https://{host}/gp/product/ajax/aodAjaxMain/?asin={1}&pc=dp&experienceId=aodAjaxMain&filters=%7B%22all%22%3Atrue%2C%22new%22%3Atrue%7D'
+  price: ['#aod-pinned-offer .apex-pricetopay-value', '#aod-offer .apex-pricetopay-value']

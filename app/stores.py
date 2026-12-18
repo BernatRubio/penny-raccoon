@@ -34,16 +34,25 @@ class Store:
     canonical_url: str | None = None
     wait_for: str | None = None
     selectors: dict = field(default_factory=dict)
+    offers_url: str | None = None
+    offers_price: list[str] = field(default_factory=list)
 
     def canonicalize(self, url: str) -> str | None:
-        # the loader allows both or neither
-        if not (self.canonical_pattern and self.canonical_url):
+        return self._render(self.canonical_url, url)
+
+    def offers_page(self, url: str) -> str | None:
+        """Where this product's other sellers are listed, when the store config says."""
+        return self._render(self.offers_url, url)
+
+    def _render(self, template: str | None, url: str) -> str | None:
+        """Fill `template` with the URL's host and the canonical pattern's groups."""
+        if not (self.canonical_pattern and template):
             return None
         parts = urlsplit(url)
         m = re.search(self.canonical_pattern, parts.path)
         if not m:
             return None
-        return self.canonical_url.format(m.group(0), *m.groups(), host=parts.hostname)
+        return template.format(m.group(0), *m.groups(), host=parts.hostname)
 
 
 def _load_file(path: Path) -> Store:
@@ -56,6 +65,11 @@ def _load_file(path: Path) -> Store:
         raise ValueError(f"{path}: needs {' and '.join(missing)}")
     if bool(canonical.get("pattern")) != bool(canonical.get("url")):
         raise ValueError(f"{path}: canonical needs both pattern and url")
+    offers = data.get("offers") or {}
+    if bool(offers.get("url")) != bool(offers.get("price")):
+        raise ValueError(f"{path}: offers needs both url and price")
+    if offers.get("url") and not canonical.get("pattern"):
+        raise ValueError(f"{path}: offers needs a canonical pattern to build its url")
     return Store(
         name=data["name"],
         domains=[d.lower().removeprefix("www.") for d in data["domains"]],
@@ -64,6 +78,8 @@ def _load_file(path: Path) -> Store:
         canonical_url=canonical.get("url"),
         wait_for=data.get("wait_for"),
         selectors=data.get("selectors") or {},
+        offers_url=offers.get("url"),
+        offers_price=offers.get("price") or [],
     )
 
 

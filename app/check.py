@@ -8,6 +8,7 @@ import asyncio
 import gzip
 import re
 
+from app.checker import with_offers
 from app.extract import extract
 from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
 from app.stores import clean_url, load_stores, match_store
@@ -54,7 +55,8 @@ async def main() -> None:
         raise SystemExit(f"fetch:   failed: {e}")
     print(f"fetch:   {page.mode}, HTTP {page.status}, {len(page.html):,} bytes")
     print(f"blocked: {blocked_reason(page.status, page.html) or 'no'}")
-    for k, v in vars(extract(page.html, url, store)).items():
+    ex = await with_offers(extract(page.html, url, store), url, store, page.mode)
+    for k, v in vars(ex).items():
         print(f"  {k:9} {v}")
     if args.save:
         # Small pages are usually bot walls whose marker lives in a script: keep them whole.
