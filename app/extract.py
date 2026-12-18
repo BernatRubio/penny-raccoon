@@ -112,6 +112,21 @@ def from_selectors(doc, selectors: dict) -> Extracted:
     return out
 
 
+def cheapest(html: str, specs) -> Extracted:
+    """The lowest price among every element the selectors match, e.g. a list of sellers' offers."""
+    doc = lxml.html.fromstring(html.strip() or "<html></html>")
+    found = [
+        (price, raw)
+        for css in ([specs] if isinstance(specs, str) else specs or [])
+        for el in CSSSelector(css)(doc)
+        if (price := parse_price(raw := el.text_content())) is not None
+    ]
+    if not found:
+        return Extracted()
+    price, raw = min(found)
+    return Extracted(price=price, currency=parse_currency(raw))
+
+
 # --- schema.org (JSON-LD and microdata) --------------------------------------------
 
 

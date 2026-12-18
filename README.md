@@ -122,7 +122,7 @@ Any shop that publishes product data in its pages (JSON-LD, microdata or meta ta
 ## How a price is read
 
 1. **Fetch** the page with a client that looks like a normal browser. If the shop answers with a bot wall (captcha, Cloudflare, DataDome…), retry in the optional browser and remember to use it for that shop from then on.
-2. **Read** the price, first match wins: shop config (CSS selectors) → JSON-LD → microdata → meta tags.
+2. **Read** the price, first match wins: shop config (CSS selectors) → JSON-LD → microdata → meta tags. No price but other sellers listed (Amazon's *See all buying options*)? Take the cheapest new offer, without shipping.
 3. **Never guess.** No price means a failed check: nothing is saved, the product shows why, and you get one alert after 5 failures in a row. An out-of-stock page without a price is a real answer, not a failure.
 
 ## Adding or fixing a shop
@@ -151,6 +151,9 @@ selectors:             # 'css' = element text, 'css@attr' = attribute; first mat
   in_stock:
     selector: '.availability'
     out_if_contains: ['Out of stock', 'Sold out']
+offers:                # optional: when the page has no price, the cheapest of these on another page
+  url: 'https://{host}/product/{1}/sellers'   # filled like canonical.url
+  price: ['.seller .price']
 ```
 
 ## Running it well

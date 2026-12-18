@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app import alerts
 from app.db import Domain, Listing, PricePoint, Product, Session, utcnow
-from app.extract import Extracted, extract
+from app.extract import Extracted, cheapest, extract
 from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
 from app.stores import Store, host_of, load_stores, match_store
 
@@ -54,6 +54,32 @@ async def _polite(domain: str):
         _domain_last[domain] = time.monotonic()
 
 
+async def with_offers(
+    ex: Extracted, url: str, store: Store | None, mode: str
+) -> Extracted:
+    """No price on the page but other sellers have it (Amazon's "See all buying options"): take the cheapest."""
+    if (
+        ex.price is not None
+        or ex.in_stock is False
+        or store is None
+        or not (offers_url := store.offers_page(url))
+    ):
+        return ex
+    await _polite(host_of(url))
+    try:
+        if mode == "http":
+            async with _http_slots:
+                page = await fetch_http(offers_url)
+        else:
+            async with _browser_slots:
+                page = await fetch_browser(offers_url)
+    except FetchError:
+        return ex  # the page's own reading still stands
+    if not blocked_reason(page.status, page.html):
+        ex.fill(cheapest(page.html, store.offers_price), "offers")
+    return ex
+
+
 async def read_product(
     url: str, store: Store | None, learned_mode: str | None = None
 ) -> Reading:
@@ -75,7 +101,9 @@ async def read_product(
                 page = await fetch_http(url)
             problem = blocked_reason(page.status, page.html)
             if not problem:
-                ex = extract(page.html, url, store)
+                ex = await with_offers(
+                    extract(page.html, url, store), url, store, "http"
+                )
                 if usable(ex):
                     return Reading(ex, "http", None)
                 problem = (
@@ -96,7 +124,7 @@ async def read_product(
         return Reading(None, "browser", f"{problem}. {e}" if problem else str(e))
     if reason := blocked_reason(page.status, page.html):
         return Reading(None, "browser", f"{reason}, even in the browser")
-    ex = extract(page.html, url, store)
+    ex = await with_offers(extract(page.html, url, store), url, store, "browser")
     if not usable(ex):
         return Reading(
             None,
