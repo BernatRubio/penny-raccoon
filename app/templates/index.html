@@ -33,7 +33,7 @@
   <p class="notice">Alerts have nowhere to go yet. <a href="/settings" data-open-settings hx-boost="false">Add a notification address</a> so Raccoon can tell you when a price drops.</p>
   {% endif %}
   <p class="status">
-    {%- if rows|selectattr("is_new")|list %}<span class="legend"></span> Changed since your last visit ({{ since|when }}). {% endif -%}
+    {%- if rows|selectattr("is_new")|list %}<span class="legend"></span> Changed since your last visit ({{ since|moment }}). {% endif -%}
     {{ next_check|next_check }}
   </p>
   {% endif %}

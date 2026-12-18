@@ -35,7 +35,7 @@ def fetch(browser, url: str, wait_for: str | None) -> dict:
                 page.wait_for_selector(wait_for, timeout=15_000)
             else:
                 page.wait_for_load_state("networkidle", timeout=10_000)
-        except Exception:
+        except Exception:  # noqa: BLE001, S110
             pass  # a slow page is still worth reading; the app decides whether it's usable
         return {"status": resp.status if resp else 0, "html": page.content()}
     finally:
@@ -65,7 +65,7 @@ def make_server(browser, port: int = PORT) -> HTTPServer:
                 return self.reply(400, {"error": "Only http(s) pages can be fetched"})
             try:
                 self.reply(200, fetch(browser, url, q.get("wait_for", [None])[0]))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - any failure is a 502 for this page, not a dead server
                 log.warning("Fetching %s failed: %s", url, e)
                 self.reply(502, {"error": str(e).splitlines()[0]})
             if not browser.is_connected():
@@ -73,17 +73,15 @@ def make_server(browser, port: int = PORT) -> HTTPServer:
                 os._exit(1)
 
         # quieter than the default per-request stderr line
-        def log_message(self, fmt, *args):
-            log.debug(fmt, *args)
+        def log_message(self, format, *args):
+            log.debug(format, *args)
 
     # Single-threaded on purpose: Playwright's sync API must stay on one thread, and one page at a time is the plan.
     return HTTPServer(("0.0.0.0", port), Handler)
 
 
 if __name__ == "__main__":
-    from camoucat.sync_api import (
-        Camoucat,  # imported here so tests can load this file without the browser
-    )
+    from camoucat.sync_api import Camoucat  # pyright: ignore[reportMissingImports]  # only in the browser image; imported here so tests can load this file
 
     # Claim the host's own OS: canvas/WebGL stay genuine instead of noised (which reads as a hardened
     # Firefox). The Dockerfile deletes the other OSes' fonts, so don't change this without restoring them.

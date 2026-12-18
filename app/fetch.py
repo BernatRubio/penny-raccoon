@@ -57,15 +57,17 @@ async def fetch_http(url: str) -> Page:
 async def final_url(url: str) -> str:
     """Where a short link (amzn.eu/d/…) leads, read from the redirects without downloading the page; `url` if unreachable."""
     try:
-        async with AsyncSession(impersonate="chrome", timeout=15) as s:
-            async with s.stream(
+        async with (
+            AsyncSession(impersonate="chrome", timeout=15) as s,
+            s.stream(
                 "GET",
                 url,
                 headers={"Accept-Language": ACCEPT_LANGUAGE},
                 allow_redirects=True,
-            ) as r:
-                return r.url
-    except Exception:
+            ) as r,
+        ):
+            return r.url
+    except Exception:  # noqa: BLE001 - whatever went wrong, keep the link as pasted
         return url
 
 

@@ -12,6 +12,7 @@ from app.fetch import FetchError, fetch_browser
 spec = importlib.util.spec_from_file_location(
     "browser_server", Path(__file__).parent.parent / "browser" / "server.py"
 )
+assert spec and spec.loader
 server_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server_mod)
 

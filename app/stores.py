@@ -36,7 +36,8 @@ class Store:
     selectors: dict = field(default_factory=dict)
 
     def canonicalize(self, url: str) -> str | None:
-        if not self.canonical_pattern:
+        # the loader allows both or neither
+        if not (self.canonical_pattern and self.canonical_url):
             return None
         parts = urlsplit(url)
         m = re.search(self.canonical_pattern, parts.path)

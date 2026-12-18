@@ -45,12 +45,7 @@ def test_series_merges_shops_and_only_steps_when_the_best_changes():
     ]
     # day 7: shop 2 drops to 85 but is out of stock, so the best stays 90: no new step
     move = last_move(series)
-    assert (move.kind, move.old, move.new, round(move.pct)) == (
-        "drop",
-        D(100),
-        D(90),
-        10,
-    )
+    assert (move.kind, move.old, move.new, move.pct) == ("drop", D(100), D(90), 10)
 
 
 def test_simultaneous_changes_are_one_step():

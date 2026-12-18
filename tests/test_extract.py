@@ -62,7 +62,8 @@ def test_amazon_unavailable_has_no_price_but_is_out_of_stock():
 
 
 def test_bot_walls_are_detected_and_real_pages_are_not():
-    assert "DataDome" in blocked_reason(403, fixture_html("fnac_blocked"))
+    reason = blocked_reason(403, fixture_html("fnac_blocked"))
+    assert reason and "DataDome" in reason
     for name in (
         "amazon_es_in_stock",
         "pccomponentes",
@@ -149,8 +150,10 @@ def test_no_price_found():
     "html",
     [
         "  \n ",
-        '<?xml version="1.0" encoding="utf-8"?>\n<html><head>'
-        '<meta property="product:price:amount" content="9.99"></head></html>',
+        (
+            '<?xml version="1.0" encoding="utf-8"?>\n<html><head>'
+            '<meta property="product:price:amount" content="9.99"></head></html>'
+        ),
     ],
 )
 def test_blank_and_xhtml_pages_dont_crash(html):

@@ -64,7 +64,9 @@ def parse_currency(text) -> str | None:
     text = str(text).strip()
     if len(text) == 3 and text.isalpha():
         return text.upper()
-    return {"€": "EUR", "$": "USD", "£": "GBP"}.get(Price.fromstring(text).currency)
+    return {"€": "EUR", "$": "USD", "£": "GBP"}.get(
+        Price.fromstring(text).currency or ""
+    )
 
 
 def parse_stock(value) -> bool | None:
@@ -101,11 +103,12 @@ def from_selectors(doc, selectors: dict) -> Extracted:
     )
     if raw := _first(doc, selectors.get("price")):
         out.price, out.currency = parse_price(raw), parse_currency(raw)
-    if stock := selectors.get("in_stock"):
-        if text := _first(doc, stock["selector"]):
-            out.in_stock = not any(
-                m.lower() in text.lower() for m in stock.get("out_if_contains", [])
-            )
+    if (stock := selectors.get("in_stock")) and (
+        text := _first(doc, stock["selector"])
+    ):
+        out.in_stock = not any(
+            m.lower() in text.lower() for m in stock.get("out_if_contains", [])
+        )
     return out
 
 

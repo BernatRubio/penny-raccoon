@@ -10,6 +10,8 @@ from sqlalchemy import delete
 
 from app import main
 from app.db import Listing, NotifyTarget, PricePoint, Product, Session, utcnow
+from app.format import TZ, money
+from app.history import ProductHistory
 
 client = TestClient(main.app)  # no `with`: the background check loop stays off
 ORIGIN = {"Origin": "http://testserver"}
@@ -26,7 +28,7 @@ ORIGIN = {"Origin": "http://testserver"}
     ],
 )
 def test_money(amount, cur, text):
-    assert main.money(amount, cur) == text
+    assert money(amount, cur) == text
 
 
 @pytest.fixture
@@ -91,7 +93,7 @@ def test_table_moves_highlights_and_filters(stash):
     # only good news since the visit is highlighted, and it comes first
     assert {t for t, r in rows.items() if r.is_new} == {"cheaper", "restocked"}
     assert [r.is_new for r in ctx["rows"]] == [True, True, False, False]
-    assert dict((k, n) for k, _, n in ctx["chips"]) == {
+    assert {k: n for k, _, n in ctx["chips"]} == {
         "good": 0,
         "dropped": 1,
         "back": 1,
@@ -387,7 +389,7 @@ def test_chart_shows_every_shop_and_when_nobody_had_stock(stash):
     assert "Shaded days" not in client.get(f"/p/{ids_by_name()['cheaper']}").text
     with Session() as s:
         p = s.get(Product, pid)
-        chart = main.chart_data(p, main.shop_lows(p, main.histories(s, pid)[pid]))
+        chart = ProductHistory(p, main.histories(s, pid)[pid], TZ).chart
     [series] = chart["series"]
     assert (
         series["label"] == "shop.test"
@@ -404,17 +406,23 @@ def test_chart_shows_every_shop_and_when_nobody_had_stock(stash):
 
 
 def test_shop_trend_starts_at_the_shops_first_price():
+    from datetime import UTC
     from types import SimpleNamespace as NS
 
     p = NS(listings=[NS(id=1, last_price=D(50))])
-    seen_today = main.shop_trend(p, 1, [None] * 6 + [D(50)])
+    now = utcnow()
+    seen_today = ProductHistory(p, {1: [(now, D(50), True)]}, UTC).trends[1]
     assert seen_today["change"] is None  # nothing to compare with yet: "—", not "0,0 %"
     # a flat line across the column, not a stub at its end
     assert seen_today["spark"] == ["0.0,10.0 80.0,10.0"]
-    two_days = main.shop_trend(p, 1, [None] * 5 + [D(40), D(50)])
-    assert two_days["change"] == 25 and two_days["spark"][0].startswith(
-        "0.0,19.0 40.0,19.0"
-    )
+    # 50 € yesterday, 40 € today: the sparkline starts at yesterday, top of the column
+    p.listings[0].last_price = D(40)
+    two_days = ProductHistory(
+        p, {1: [(now - timedelta(days=1), D(50), True), (now, D(40), True)]}, UTC
+    ).trends[1]
+    assert two_days["change"] == -20 and two_days["spark"] == [
+        "0.0,1.0 40.0,1.0 40.0,19.0 80.0,19.0"
+    ]
 
 
 def test_price_verdict_good_filter_sorting_and_product_page(stash):

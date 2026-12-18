@@ -76,7 +76,7 @@ async def test_auto_mode_falls_back_to_browser_and_learns_it(net, product):
     net["http"] = [BLOCKED]
     net["browser"] = [jsonld_page("60")]
     await checker.check_product(product)
-    p, points = load(product)
+    p, _ = load(product)
     assert (p.last_price, p.last_method, p.consecutive_failures) == (
         Decimal(60),
         "browser",
@@ -122,7 +122,7 @@ async def test_failures_never_store_a_price_and_alert_once(net, product):
     p, points = load(product)
     assert points == [(Decimal(60), True)]
     assert p.last_price == Decimal(60) and p.consecutive_failures == 7
-    assert "Couldn't find a price" in p.last_error
+    assert p.last_error and "Couldn't find a price" in p.last_error
     assert len(net["sent"]) == 1 and "Couldn't find a price" in net["sent"][0]
 
 
@@ -139,7 +139,7 @@ async def test_a_crashing_check_counts_as_a_failure_and_waits_its_turn(
     assert points == [] and p.consecutive_failures == 1 and p.last_error
     with Session() as s:
         # not retried on the next loop
-        assert not checker._due(s.get(Listing, p.id), checker.utcnow())
+        assert not checker._due(s.get_one(Listing, p.id), checker.utcnow())
 
 
 async def test_alerts_use_the_best_offer_across_shops(net, product):

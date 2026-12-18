@@ -12,6 +12,7 @@ from decimal import Decimal
 import apprise
 from sqlalchemy import select
 
+from app.format import money
 from app.history import Best
 
 log = logging.getLogger(__name__)
@@ -25,21 +26,6 @@ class Rules:
     drop_pct: int | None = None
     notify_stock: bool = True
     notify_atl: bool = True
-
-
-SYMBOLS = {"EUR": "€", "GBP": "£", "USD": "$"}
-
-
-def money(amount, currency=None) -> str:
-    """34,63 € for euros (Spanish style), £34.63 / $34.63 for pounds and dollars, 34.63 XYZ otherwise."""
-    if amount is None:
-        return "–"
-    if currency == "EUR":
-        whole, _, cents = f"{amount:,.2f}".partition(".")
-        return f"{whole.replace(',', '.')},{cents}\u00a0€"
-    if currency in SYMBOLS:
-        return f"{SYMBOLS[currency]}{amount:,.2f}"
-    return f"{amount:,.2f}\u00a0{currency or ''}".strip()
 
 
 def reasons(
@@ -108,7 +94,7 @@ def describe(url: str) -> tuple[str, str] | None:
     scheme, _, rest = shown.partition("://")
     host, *path = rest.split("/")
     path = [p if len(p) <= 6 or "..." in p else f"{p[:2]}…{p[-2:]}" for p in path]
-    return plugin.service_name, f"{scheme}://" + "/".join([host, *path])
+    return plugin.service_name or scheme, f"{scheme}://" + "/".join([host, *path])
 
 
 async def send(title: str, body: str) -> bool:

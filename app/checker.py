@@ -5,7 +5,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -13,7 +13,6 @@ from app import alerts
 from app.db import Domain, Listing, PricePoint, Product, Session, utcnow
 from app.extract import Extracted, extract
 from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
-from app.history import Offer, best_of
 from app.stores import Store, host_of, load_stores, match_store
 
 log = logging.getLogger(__name__)
@@ -56,14 +55,10 @@ async def _polite(domain: str):
 
 
 async def read_product(
-    url: str,
-    store: Store | None,
-    learned_mode: str | None = None,
-    force_mode: str | None = None,
+    url: str, store: Store | None, learned_mode: str | None = None
 ) -> Reading:
     mode = (
-        force_mode
-        or (store.fetch if store and store.fetch != "auto" else None)
+        (store.fetch if store and store.fetch != "auto" else None)
         or learned_mode
         or "auto"
     )
@@ -122,18 +117,19 @@ def next_check_at(listing: Listing):
     return listing.last_checked_at + timedelta(minutes=interval * jitter)
 
 
+def soonest(times: list[datetime | None]) -> datetime | None:
+    """The earliest of `times`; None (check right away) if any of them is None, or there are none."""
+    known = [t for t in times if t is not None]
+    return min(known) if known and len(known) == len(times) else None
+
+
 def product_next_check(product: Product):
-    times = [next_check_at(l) for l in product.listings]
-    return None if None in times else min(times, default=None)
+    return soonest([next_check_at(l) for l in product.listings])
 
 
 def _due(listing: Listing, now) -> bool:
     nxt = next_check_at(listing)
     return nxt is None or nxt <= now
-
-
-def offers(product: Product):
-    return [Offer(l.last_price, l.last_in_stock) for l in product.listings]
 
 
 async def check_product(product_id: int) -> None:
@@ -189,7 +185,7 @@ async def _check(listing_id: int) -> None:
         l.last_checked_at = now
         l.last_method = reading.mode
 
-        if reading.error:
+        if (ex := reading.data) is None:
             l.consecutive_failures += 1
             l.last_error = reading.error
             log.info("Check failed for %s: %s", url, reading.error)
@@ -201,8 +197,7 @@ async def _check(listing_id: int) -> None:
                     )
                 )
         else:
-            ex = reading.data
-            before, lowest_before = best_of(offers(p)), p.lowest_price
+            before, lowest_before = p.offer, p.lowest_price
             in_stock = (
                 ex.in_stock
                 if ex.in_stock is not None
@@ -240,7 +235,7 @@ async def _check(listing_id: int) -> None:
             best = p.best
             if why := alerts.reasons(
                 before,
-                best_of(offers(p)),
+                p.offer,
                 lowest_before,
                 rules,
                 best.currency if best else l.currency,

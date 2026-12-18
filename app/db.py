@@ -22,6 +22,8 @@ from sqlalchemy.orm import (
     sessionmaker,
 )
 
+from app.history import Best, Offer, best_of
+
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'penny.db'}")
 
@@ -87,7 +89,13 @@ class Product(Base):
         """The cheapest shop you can buy from now; if none has stock, the cheapest known price."""
         priced = [l for l in self.listings if l.last_price is not None]
         buyable = [l for l in priced if l.last_in_stock is not False]
-        return min(buyable or priced, key=lambda l: l.last_price, default=None)
+        # all priced: `or 0` never applies
+        return min(buyable or priced, key=lambda l: l.last_price or 0, default=None)
+
+    @property
+    def offer(self) -> Best:
+        """The best offer across its shops: the lowest price you can buy at now (None if no shop sells it)."""
+        return best_of(Offer(l.last_price, l.last_in_stock) for l in self.listings)
 
     @property
     def lowest_price(self) -> Decimal | None:
