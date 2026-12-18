@@ -206,3 +206,15 @@ async def test_a_network_error_falls_back_to_browser_without_learning_it(
     assert load(product)[0].last_price == Decimal(60)
     with Session() as s:
         assert s.get(Domain, "shop.test") is None
+
+
+def test_migrate_keeps_the_app_log_level():
+    # Alembic's env.py once ran fileConfig, which reset the root logger to WARNING and hid the checker's INFO logs.
+    import logging
+
+    from app.db import migrate
+
+    root = logging.getLogger()
+    before = root.level
+    migrate()
+    assert root.level == before
