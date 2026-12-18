@@ -7,27 +7,39 @@ import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from app import alerts, checker
 from app.alerts import SYMBOLS, money
+from app.db import Listing, NotifyTarget, PricePoint, Product, Session, migrate, utcnow
 from app.extract import parse_price
 from app.fetch import final_url
-from app.db import Listing, NotifyTarget, PricePoint, Product, Session, migrate, utcnow
-from app.history import Move, Verdict, best_series, daily_best, daily_lows, last_move, spark, verdict
+from app.history import (
+    Move,
+    Verdict,
+    best_series,
+    daily_best,
+    daily_lows,
+    last_move,
+    spark,
+    verdict,
+)
 from app.stores import clean_url, host_of, match_store
 
-logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
 log = logging.getLogger("penny")
 
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
@@ -38,6 +50,7 @@ _tasks: set[asyncio.Task] = set()
 PUBLIC_PATHS = ("/healthz", "/static/", "/manifest.webmanifest", "/sw.js")
 TZ = ZoneInfo(os.environ.get("TZ") or "UTC")
 NEW_VISIT_AFTER = timedelta(minutes=30)
+
 
 def amount(value, currency=None) -> str:
     """A price for an input field: '40,00' for euros, '40.00' otherwise."""
@@ -78,22 +91,41 @@ def moment(dt: datetime | None) -> str:
     dt, today = local(dt), datetime.now(TZ).date()
     day = {0: "today", 1: "yesterday", -1: "tomorrow"}.get((today - dt.date()).days)
     if day is None:
-        day = dt.strftime("%A") if abs((today - dt.date()).days) < 7 else f"{dt.day} {dt.strftime('%b')}"
+        day = (
+            dt.strftime("%A")
+            if abs((today - dt.date()).days) < 7
+            else f"{dt.day} {dt.strftime('%b')}"
+        )
     return f"{day} at {dt:%H:%M}"
 
 
 def next_check_text(dt: datetime | None) -> str:
-    return "Checking in a minute or so." if dt is None or dt <= utcnow() else f"Next check {moment(dt)}."
+    return (
+        "Checking in a minute or so."
+        if dt is None or dt <= utcnow()
+        else f"Next check {moment(dt)}."
+    )
 
 
-templates.env.filters.update(pct=pct, amount=amount, symbol=lambda c: SYMBOLS.get(c, c or ""), money=money, when=when, local=local, moment=moment, next_check=next_check_text)
+templates.env.filters.update(
+    pct=pct,
+    amount=amount,
+    symbol=lambda c: SYMBOLS.get(c, c or ""),
+    money=money,
+    when=when,
+    local=local,
+    moment=moment,
+    next_check=next_check_text,
+)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     migrate()
     if not APP_PASSWORD:
-        log.warning("APP_PASSWORD is not set: anyone who can reach this port can use the app")
+        log.warning(
+            "APP_PASSWORD is not set: anyone who can reach this port can use the app"
+        )
     loop_task = asyncio.create_task(checker.loop())
     yield
     loop_task.cancel()
@@ -110,7 +142,9 @@ async def basic_auth(request: Request, call_next):
         origin = request.headers.get("origin") or request.headers.get("referer") or ""
         if origin == "null" and request.url.path == "/share":
             origin = ""  # Android's share sheet posts with an opaque origin; /share can only add a product
-        if origin and origin.split("://", 1)[-1].split("/", 1)[0] != request.headers.get("host"):
+        if origin and origin.split("://", 1)[-1].split("/", 1)[
+            0
+        ] != request.headers.get("host"):
             return Response("Cross-site request refused", status_code=403)
     if APP_PASSWORD and not request.url.path.startswith(PUBLIC_PATHS):
         scheme, _, encoded = request.headers.get("authorization", "").partition(" ")
@@ -118,8 +152,13 @@ async def basic_auth(request: Request, call_next):
             _, _, password = base64.b64decode(encoded).decode().partition(":")
         except Exception:
             password = ""
-        if scheme.lower() != "basic" or not secrets.compare_digest(password.encode(), APP_PASSWORD.encode()):
-            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Penny Raccoon"'})
+        if scheme.lower() != "basic" or not secrets.compare_digest(
+            password.encode(), APP_PASSWORD.encode()
+        ):
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="Penny Raccoon"'},
+            )
     return await call_next(request)
 
 
@@ -130,7 +169,9 @@ def _spawn(coro) -> asyncio.Task:
     return task
 
 
-async def add_urls(text: str, to_product: int | None = None) -> tuple[list[int], list[str]]:
+async def add_urls(
+    text: str, to_product: int | None = None
+) -> tuple[list[int], list[str]]:
     """Track every link in `text`: as new products, or as more shops of product `to_product`.
     Returns (ids of the products involved, error messages)."""
     ids, errors = [], []
@@ -174,11 +215,14 @@ async def add_urls(text: str, to_product: int | None = None) -> tuple[list[int],
             ids.append(listing.product_id)
             _spawn(checker.check_listing(listing.id))
     if not ids and not errors:
-        errors.append("No web address found. Paste a product link starting with https://")
+        errors.append(
+            "No web address found. Paste a product link starting with https://"
+        )
     return ids, errors
 
 
 # --- the product table ----------------------------------------------------------------
+
 
 @dataclass
 class Row:
@@ -191,17 +235,28 @@ class Row:
 def histories(s, product_id: int | None = None) -> dict[int, dict[int, list]]:
     """{product id: {listing id: [(at, price, in_stock), ...]}} from every price point."""
     # shortcut: loads every price point; there's one per change, so it stays small. Use a window query if not.
-    q = select(Listing.product_id, PricePoint.listing_id, PricePoint.at, PricePoint.price, PricePoint.in_stock).join(Listing)
+    q = select(
+        Listing.product_id,
+        PricePoint.listing_id,
+        PricePoint.at,
+        PricePoint.price,
+        PricePoint.in_stock,
+    ).join(Listing)
     if product_id is not None:
         q = q.where(Listing.product_id == product_id)
     out: dict[int, dict[int, list]] = {}
-    for pid, lid, at, price, stock in s.execute(q.order_by(PricePoint.at, PricePoint.id)):
+    for pid, lid, at, price, stock in s.execute(
+        q.order_by(PricePoint.at, PricePoint.id)
+    ):
         out.setdefault(pid, {}).setdefault(lid, []).append((at, price, stock))
     return out
 
 
 FILTERS = {
-    "good": ("Good price", lambda r: bool(r.verdict and r.verdict.level in ("record", "good"))),
+    "good": (
+        "Good price",
+        lambda r: bool(r.verdict and r.verdict.level in ("record", "good")),
+    ),
     "dropped": ("Price dropped", lambda r: r.is_new and r.move.kind == "drop"),
     "back": ("Back in stock", lambda r: r.is_new and r.move.kind == "back"),
     "problems": ("Can't read", lambda r: bool(r.product.failing)),
@@ -213,31 +268,61 @@ LEVELS = ("record", "good", "usual", "high", None)
 # Column sorts, each in its one useful direction. Rows without a value go last.
 SORTS = {
     "name": lambda r: (r.product.title or r.product.listings[0].url).casefold(),
-    "price": lambda r: (r.product.best is None, r.product.best.last_price if r.product.best else 0),
-    "change": lambda r: (r.move is None or r.move.pct is None,  # the biggest drop first
-                         (-r.move.pct if r.move.kind == "drop" else r.move.pct) if r.move and r.move.pct is not None else 0),
-    "compared": lambda r: (LEVELS.index(r.verdict.level) if r.verdict else len(LEVELS), -(r.verdict.cheaper_than_pct if r.verdict else 0)),
+    "price": lambda r: (
+        r.product.best is None,
+        r.product.best.last_price if r.product.best else 0,
+    ),
+    "change": lambda r: (
+        r.move is None or r.move.pct is None,  # the biggest drop first
+        (-r.move.pct if r.move.kind == "drop" else r.move.pct)
+        if r.move and r.move.pct is not None
+        else 0,
+    ),
+    "compared": lambda r: (
+        LEVELS.index(r.verdict.level) if r.verdict else len(LEVELS),
+        -(r.verdict.cheaper_than_pct if r.verdict else 0),
+    ),
 }
 
 
 def table(s, since: datetime | None, show: str = "", sort: str = "") -> dict:
     hist = histories(s)
     rows = []
-    for p in s.scalars(select(Product).options(selectinload(Product.listings)).order_by(Product.created_at.desc())):
+    for p in s.scalars(
+        select(Product)
+        .options(selectinload(Product.listings))
+        .order_by(Product.created_at.desc())
+    ):
         h = hist.get(p.id, {})
         m = last_move(best_series(h)) if h else None
-        rows.append(Row(p, m, bool(since and m and m.at > since and m.kind in ("drop", "back")), product_verdict(p, shop_lows(p, h, days_back=365)[2])))
+        rows.append(
+            Row(
+                p,
+                m,
+                bool(since and m and m.at > since and m.kind in ("drop", "back")),
+                product_verdict(p, shop_lows(p, h, days_back=365)[2]),
+            )
+        )
     if sort in SORTS:
         rows.sort(key=SORTS[sort])
     else:  # changes since your visit first (drops before restocks); stable, so newest products first within each group
         rows.sort(key=lambda r: (not r.is_new, r.is_new and r.move.kind != "drop"))
-    chips = [(key, label, sum(1 for r in rows if test(r))) for key, (label, test) in FILTERS.items()]
+    chips = [
+        (key, label, sum(1 for r in rows if test(r)))
+        for key, (label, test) in FILTERS.items()
+    ]
     shown = [r for r in rows if FILTERS[show][1](r)] if show in FILTERS else rows
-    return {"rows": shown, "total": len(rows), "chips": chips, "show": show if show in FILTERS else "",
-            "sort": sort if sort in SORTS else ""}
+    return {
+        "rows": shown,
+        "total": len(rows),
+        "chips": chips,
+        "show": show if show in FILTERS else "",
+        "sort": sort if sort in SORTS else "",
+    }
 
 
 # --- pages -------------------------------------------------------------------------
+
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, show: str = "", sort: str = ""):
@@ -246,7 +331,9 @@ def home(request: Request, show: str = "", sort: str = ""):
     # A "visit" ends after 30 idle minutes: reloading the page keeps the same rows highlighted.
     new_visit = seen_at is None or now - seen_at > NEW_VISIT_AFTER
     since = seen_at if new_visit else _cookie_time(request, "seen_prev")
-    resp = templates.TemplateResponse(request, "index.html", _home_context(since, show, sort))
+    resp = templates.TemplateResponse(
+        request, "index.html", _home_context(since, show, sort)
+    )
     if new_visit and seen_at:
         resp.set_cookie("seen_prev", seen_at.isoformat(timespec="seconds"), **COOKIE)
     resp.set_cookie("seen_at", now.isoformat(timespec="seconds"), **COOKIE)
@@ -256,12 +343,25 @@ def home(request: Request, show: str = "", sort: str = ""):
 COOKIE = dict(max_age=365 * 86400, httponly=True, samesite="lax")
 
 
-def _home_context(since: datetime | None, show: str = "", sort: str = "", **extra) -> dict:
+def _home_context(
+    since: datetime | None, show: str = "", sort: str = "", **extra
+) -> dict:
     with Session() as s:
         context = table(s, since, show, sort)
-        times = [checker.product_next_check(r.product) for r in context["rows"] if r.product.enabled]
-    next_check = None if None in times else min(times, default=None)  # None: something is due right away
-    return {**context, "since": since, "next_check": next_check, "can_notify": bool(alerts.notify_urls()), **extra}
+        times = [
+            checker.product_next_check(r.product)
+            for r in context["rows"]
+            if r.product.enabled
+        ]
+    # None: something is due right away
+    next_check = None if None in times else min(times, default=None)
+    return {
+        **context,
+        "since": since,
+        "next_check": next_check,
+        "can_notify": bool(alerts.notify_urls()),
+        **extra,
+    }
 
 
 def _cookie_time(request: Request, name: str) -> datetime | None:
@@ -273,7 +373,11 @@ def _cookie_time(request: Request, name: str) -> datetime | None:
 
 def _back(next_url: str, fallback: str) -> RedirectResponse:
     """Redirect to `next_url` if it's a path on this site (never another site), else to `fallback`."""
-    ok = next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url
+    ok = (
+        next_url.startswith("/")
+        and not next_url.startswith("//")
+        and "\\" not in next_url
+    )
     return RedirectResponse(next_url if ok else fallback, status_code=303)
 
 
@@ -283,8 +387,15 @@ async def create_products(request: Request, urls: str = Form("")):
     if len(ids) == 1 and not errors:
         return RedirectResponse(f"/p/{ids[0]}", status_code=303)
     if errors:
-        context = _home_context(_cookie_time(request, "seen_prev"), errors=errors, urls=urls)
-        return _invalid_page(templates.TemplateResponse(request, "index.html", context, status_code=400 if not ids else 200), "/")
+        context = _home_context(
+            _cookie_time(request, "seen_prev"), errors=errors, urls=urls
+        )
+        return _invalid_page(
+            templates.TemplateResponse(
+                request, "index.html", context, status_code=400 if not ids else 200
+            ),
+            "/",
+        )
     return RedirectResponse("/", status_code=303)
 
 
@@ -321,50 +432,92 @@ def _invalid_page(response, page_url: str):
     return response
 
 
-def _render_product(request: Request, pid: int, error: Invalid | None = None, entered: dict | None = None,
-                    shop_error: str | None = None, shop_entered: str = "", status_code: int = 200):
+def _render_product(
+    request: Request,
+    pid: int,
+    error: Invalid | None = None,
+    entered: dict | None = None,
+    shop_error: str | None = None,
+    shop_entered: str = "",
+    status_code: int = 200,
+):
     with Session() as s:
         p = _get(s, pid)
         p.listings  # load before the session closes
         shop_days = shop_lows(p, histories(s, pid).get(pid, {}))
         lows = shop_days[2]
         context = {
-            "p": p, "best": p.best, "next_check": checker.product_next_check(p), "error": error,
-            "entered": entered or {}, "shop_error": shop_error, "shop_entered": shop_entered,
-            "chart": chart_data(p, shop_days), "colors": shop_colors(p), "verdict": product_verdict(p, lows),
+            "p": p,
+            "best": p.best,
+            "next_check": checker.product_next_check(p),
+            "error": error,
+            "entered": entered or {},
+            "shop_error": shop_error,
+            "shop_entered": shop_entered,
+            "chart": chart_data(p, shop_days),
+            "colors": shop_colors(p),
+            "verdict": product_verdict(p, lows),
             # where to buy: in stock first, then cheapest; shops without a price yet last
-            "where": sorted(p.listings, key=lambda l: (l.last_price is None, l.last_in_stock is False, l.last_price or 0)),
+            "where": sorted(
+                p.listings,
+                key=lambda l: (
+                    l.last_price is None,
+                    l.last_in_stock is False,
+                    l.last_price or 0,
+                ),
+            ),
             "trends": {lid: shop_trend(p, lid, v) for lid, v in lows.items()},
         }
-    return templates.TemplateResponse(request, "product.html", context, status_code=status_code)
+    return templates.TemplateResponse(
+        request, "product.html", context, status_code=status_code
+    )
 
 
 def shop_colors(p: Product) -> dict[int, int]:
     """Each shop's chart colour (1–5, the --sN CSS variables), fixed by the order the shops were added."""
-    return {l.id: i % 5 + 1 for i, l in enumerate(sorted(p.listings, key=lambda l: l.id))}
+    return {
+        l.id: i % 5 + 1 for i, l in enumerate(sorted(p.listings, key=lambda l: l.id))
+    }
 
 
-def shop_lows(p: Product, history: dict[int, list], days_back: int | None = None) -> tuple[list, object, dict[int, list]]:
+def shop_lows(
+    p: Product, history: dict[int, list], days_back: int | None = None
+) -> tuple[list, object, dict[int, list]]:
     """The days from the first price to today (at least a week; at most `days_back`), the first tracked day, and
     per shop its lowest price you could buy at each day."""
     today = datetime.now(TZ).date()
-    tracked_from = min((local(pts[0][0]).date() for pts in history.values()), default=today)
+    tracked_from = min(
+        (local(pts[0][0]).date() for pts in history.values()), default=today
+    )
     first = min(tracked_from, today - timedelta(days=6))  # at least a week on the axis
     if days_back:  # the list's verdicts need only the last year, and older days would slow it more every year
         first = max(first, today - timedelta(days=days_back - 1))
     days = [first + timedelta(days=i) for i in range((today - first).days + 1)]
     shops = {l.id for l in p.listings}
-    return days, tracked_from, {lid: daily_lows(history[lid], days, TZ) for lid in sorted(history) if lid in shops}
+    return (
+        days,
+        tracked_from,
+        {
+            lid: daily_lows(history[lid], days, TZ)
+            for lid in sorted(history)
+            if lid in shops
+        },
+    )
 
 
 def product_verdict(p: Product, lows: dict[int, list]) -> Verdict | None:
     best = p.best
-    return verdict(best.last_price if best and best.last_in_stock is not False else None, daily_best(lows.values()))
+    return verdict(
+        best.last_price if best and best.last_in_stock is not False else None,
+        daily_best(lows.values()),
+    )
 
 
 def first_priced(values: list) -> list:
     """`values` from the first day with a price (before it, the shop wasn't tracked yet or had no stock)."""
-    return values[next((i for i, v in enumerate(values) if v is not None), len(values)):]
+    return values[
+        next((i for i, v in enumerate(values) if v is not None), len(values)) :
+    ]
 
 
 def shop_trend(p: Product, lid: int, lows: list) -> dict:
@@ -384,22 +537,41 @@ def chart_data(p: Product, shop_days: tuple) -> dict | None:
     if not lows:
         return None
     shops, colors, best = {l.id: l for l in p.listings}, shop_colors(p), p.best
-    series = [{"label": shops[lid].domain, "currency": shops[lid].currency, "color": colors[lid],
-               "best": best is not None and lid == best.id,  # drawn on top where lines overlap
-               "values": [float(v) if v is not None else None for v in values]} for lid, values in lows.items()]
+    series = [
+        {
+            "label": shops[lid].domain,
+            "currency": shops[lid].currency,
+            "color": colors[lid],
+            "best": best is not None
+            and lid == best.id,  # drawn on top where lines overlap
+            "values": [float(v) if v is not None else None for v in values],
+        }
+        for lid, values in lows.items()
+    ]
 
-    def noon(d):  # a day as a timestamp: noon UTC is the same date in any European time zone
+    # a day as a timestamp: noon UTC is the same date in any European time zone
+    def noon(d):
         return int(datetime(d.year, d.month, d.day, 12, tzinfo=UTC).timestamp())
 
-    gaps = [noon(d) for i, d in enumerate(days) if d >= tracked_from and all(sr["values"][i] is None for sr in series)]
+    gaps = [
+        noon(d)
+        for i, d in enumerate(days)
+        if d >= tracked_from and all(sr["values"][i] is None for sr in series)
+    ]
     return {"days": [noon(d) for d in days], "series": series, "gaps": gaps}
 
 
 @app.exception_handler(404)
 async def not_found(request: Request, exc):
     detail = getattr(exc, "detail", None)
-    message = detail if detail and detail != "Not Found" else "There's nothing at this address."
-    return templates.TemplateResponse(request, "missing.html", {"message": message}, status_code=404)
+    message = (
+        detail
+        if detail and detail != "Not Found"
+        else "There's nothing at this address."
+    )
+    return templates.TemplateResponse(
+        request, "missing.html", {"message": message}, status_code=404
+    )
 
 
 @app.post("/p/{pid}/check")
@@ -415,7 +587,9 @@ async def add_shop(request: Request, pid: int, urls: str = Form("")):
         _get(s, pid)
     ids, errors = await add_urls(urls, to_product=pid)
     if errors:
-        page = _render_product(request, pid, shop_error=errors[0], shop_entered=urls, status_code=400)
+        page = _render_product(
+            request, pid, shop_error=errors[0], shop_entered=urls, status_code=400
+        )
         return _invalid_page(page, f"/p/{pid}")
     return RedirectResponse(f"/p/{pid}#shops", status_code=303)
 
@@ -425,7 +599,8 @@ def remove_shop(pid: int, lid: int):
     with Session() as s:
         p = _get(s, pid)
         listing = next((l for l in p.listings if l.id == lid), None)
-        if listing and len(p.listings) > 1:  # the last shop goes with "Stop tracking", not here
+        # the last shop goes with "Stop tracking", not here
+        if listing and len(p.listings) > 1:
             s.delete(listing)
             s.commit()
     return RedirectResponse(f"/p/{pid}#shops", status_code=303)
@@ -436,8 +611,12 @@ def group_page(request: Request, pid: int):
     with Session() as s:
         p = _get(s, pid)
         p.listings
-        others = s.scalars(select(Product).options(selectinload(Product.listings)).where(Product.id != pid)
-                           .order_by(Product.created_at.desc())).all()
+        others = s.scalars(
+            select(Product)
+            .options(selectinload(Product.listings))
+            .where(Product.id != pid)
+            .order_by(Product.created_at.desc())
+        ).all()
     return templates.TemplateResponse(request, "group.html", {"p": p, "others": others})
 
 
@@ -470,8 +649,12 @@ def _money(v: str, field: str) -> Decimal | None:
     text = (v or "").strip()
     if not text:
         return None
-    if (d := parse_price(text)) is None:  # same reading as shop prices: '1.299' is 1299, '49,99' is 49.99
-        raise Invalid(field, f"“{text}” isn't a price. Use a number above zero, like 49,99.")
+    if (
+        d := parse_price(text)
+    ) is None:  # same reading as shop prices: '1.299' is 1299, '49,99' is 49.99
+        raise Invalid(
+            field, f"“{text}” isn't a price. Use a number above zero, like 49,99."
+        )
     return d
 
 
@@ -499,14 +682,36 @@ def save_rules(
         p = _get(s, pid)
         try:
             p.target_price = _money(target_price, "target_price")
-            p.drop_pct = _int(drop_pct, 1, 99, "drop_pct", "“{}” can't be used: the drop must be a whole percentage from 1 to 99, like 5.")
-            p.interval_min = _int(interval_min, 15, 7 * 24 * 60, "interval_min",
-                                  "“{}” can't be used: check every 15 to 10080 minutes (one week).")
+            p.drop_pct = _int(
+                drop_pct,
+                1,
+                99,
+                "drop_pct",
+                "“{}” can't be used: the drop must be a whole percentage from 1 to 99, like 5.",
+            )
+            p.interval_min = _int(
+                interval_min,
+                15,
+                7 * 24 * 60,
+                "interval_min",
+                "“{}” can't be used: check every 15 to 10080 minutes (one week).",
+            )
         except Invalid as e:
             s.rollback()
-            entered = {"title": title, "target_price": target_price, "drop_pct": drop_pct, "interval_min": interval_min,
-                       "notify_stock": notify_stock, "notify_atl": notify_atl}
-            return _invalid_page(_render_product(request, pid, error=e, entered=entered, status_code=400), f"/p/{pid}")
+            entered = {
+                "title": title,
+                "target_price": target_price,
+                "drop_pct": drop_pct,
+                "interval_min": interval_min,
+                "notify_stock": notify_stock,
+                "notify_atl": notify_atl,
+            }
+            return _invalid_page(
+                _render_product(
+                    request, pid, error=e, entered=entered, status_code=400
+                ),
+                f"/p/{pid}",
+            )
         p.name = title.strip() or p.name
         p.notify_stock, p.notify_atl = notify_stock, notify_atl
         s.commit()
@@ -524,19 +729,44 @@ def delete(pid: int):
 # --- settings panel ------------------------------------------------------------------
 # The panel is a <dialog> in base.html; these routes return only its content, swapped in place by htmx.
 
-def _settings(request: Request, error: str | None = None, entered: str = "", sent: str | None = None,
-              status_code: int = 200):
+
+def _settings(
+    request: Request,
+    error: str | None = None,
+    entered: str = "",
+    sent: str | None = None,
+    status_code: int = 200,
+):
     with Session() as s:
         saved = s.scalars(select(NotifyTarget).order_by(NotifyTarget.id)).all()
-    targets = [{"id": t.id, "shown": alerts.describe(t.url) or ("Unknown", "address Apprise no longer understands")} for t in saved]
-    from_env = [alerts.describe(u) or ("Unknown", "address Apprise doesn't understand") for u in alerts.env_urls()]
-    context = {"targets": targets, "from_env": from_env, "error": error, "entered": entered, "sent": sent}
-    return templates.TemplateResponse(request, "_settings.html", context, status_code=status_code)
+    targets = [
+        {
+            "id": t.id,
+            "shown": alerts.describe(t.url)
+            or ("Unknown", "address Apprise no longer understands"),
+        }
+        for t in saved
+    ]
+    from_env = [
+        alerts.describe(u) or ("Unknown", "address Apprise doesn't understand")
+        for u in alerts.env_urls()
+    ]
+    context = {
+        "targets": targets,
+        "from_env": from_env,
+        "error": error,
+        "entered": entered,
+        "sent": sent,
+    }
+    return templates.TemplateResponse(
+        request, "_settings.html", context, status_code=status_code
+    )
 
 
 @app.get("/settings")
 def settings(request: Request):
-    if not request.headers.get("hx-request"):  # opened as a page (bookmark, old link): show the app with the panel open
+    # opened as a page (bookmark, old link): show the app with the panel open
+    if not request.headers.get("hx-request"):
         return RedirectResponse("/?settings=open", status_code=303)
     return _settings(request)
 
@@ -567,19 +797,28 @@ def delete_notification(request: Request, tid: int):
 async def notify_test(request: Request):
     if not alerts.notify_urls():
         return _settings(request, sent="none")
-    ok = await alerts.send("Penny Raccoon test", "Notifications work. You'll hear from me when a price drops.")
+    ok = await alerts.send(
+        "Penny Raccoon test",
+        "Notifications work. You'll hear from me when a price drops.",
+    )
     return _settings(request, sent="ok" if ok else "failed")
 
 
 @app.get("/manifest.webmanifest")
 def manifest():
-    return FileResponse(HERE / "static" / "manifest.webmanifest", media_type="application/manifest+json")
+    return FileResponse(
+        HERE / "static" / "manifest.webmanifest", media_type="application/manifest+json"
+    )
 
 
 @app.get("/sw.js")
 def service_worker():
     # Served from the root so the worker controls the whole app, not just /static/.
-    return FileResponse(HERE / "static" / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
+    return FileResponse(
+        HERE / "static" / "sw.js",
+        media_type="text/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/healthz")

@@ -9,7 +9,9 @@ import pytest
 from app import fetch
 from app.fetch import FetchError, fetch_browser
 
-spec = importlib.util.spec_from_file_location("browser_server", Path(__file__).parent.parent / "browser" / "server.py")
+spec = importlib.util.spec_from_file_location(
+    "browser_server", Path(__file__).parent.parent / "browser" / "server.py"
+)
 server_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server_mod)
 
@@ -60,20 +62,29 @@ def service(monkeypatch):
     browser = FakeBrowser()
     srv = server_mod.make_server(browser, port=0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    monkeypatch.setattr(fetch, "BROWSER_URL", f"http://127.0.0.1:{srv.server_address[1]}")
+    monkeypatch.setattr(
+        fetch, "BROWSER_URL", f"http://127.0.0.1:{srv.server_address[1]}"
+    )
     yield browser
     srv.shutdown()
 
 
 async def test_fetch_through_the_browser_service(service):
     page = await fetch_browser("https://shop.test/p?a=1&b=2", wait_for="#price")
-    assert (page.status, page.mode, page.html) == (200, "browser", "<html><title>ok</title></html>")
-    assert service.visited == ["https://shop.test/p?a=1&b=2"]  # query string survives the round trip
+    assert (page.status, page.mode, page.html) == (
+        200,
+        "browser",
+        "<html><title>ok</title></html>",
+    )
+    # query string survives the round trip
+    assert service.visited == ["https://shop.test/p?a=1&b=2"]
     assert service.closed_contexts == 1
 
 
 async def test_browser_errors_become_readable(service):
-    with pytest.raises(FetchError, match="The browser couldn't load the page: NS_ERROR_NET_RESET$"):
+    with pytest.raises(
+        FetchError, match="The browser couldn't load the page: NS_ERROR_NET_RESET$"
+    ):
         await fetch_browser("https://shop.test/boom")
     assert service.closed_contexts == 1  # context closed even on failure
     with pytest.raises(FetchError, match="Only http"):
@@ -84,6 +95,7 @@ async def test_browser_off_or_unreachable(monkeypatch):
     monkeypatch.setattr(fetch, "BROWSER_URL", "")
     with pytest.raises(FetchError, match="--profile browser"):
         await fetch_browser("https://shop.test/x")
-    monkeypatch.setattr(fetch, "BROWSER_URL", "http://127.0.0.1:9")  # nothing listens there
+    # nothing listens there
+    monkeypatch.setattr(fetch, "BROWSER_URL", "http://127.0.0.1:9")
     with pytest.raises(FetchError, match="--profile browser"):
         await fetch_browser("https://shop.test/x")

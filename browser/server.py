@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 PORT = int(os.environ.get("PORT", "3000"))
 LOCALE = os.environ.get("LOCALE", "es-ES")
-SKIP = {"image", "font", "media"}  # the price is in the HTML; don't download the heavy parts
+# the price is in the HTML; don't download the heavy parts
+SKIP = {"image", "font", "media"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("browser")
@@ -23,7 +24,10 @@ log = logging.getLogger("browser")
 def fetch(browser, url: str, wait_for: str | None) -> dict:
     ctx = browser.new_context(locale=LOCALE)
     try:
-        ctx.route("**/*", lambda r: r.abort() if r.request.resource_type in SKIP else r.continue_())
+        ctx.route(
+            "**/*",
+            lambda r: r.abort() if r.request.resource_type in SKIP else r.continue_(),
+        )
         page = ctx.new_page()
         resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         try:
@@ -56,7 +60,8 @@ def make_server(browser, port: int = PORT) -> HTTPServer:
                 return self.reply(404, {"error": "Not found"})
             q = parse_qs(parts.query)
             url = q.get("url", [""])[0]
-            if urlsplit(url).scheme not in ("http", "https"):  # never file://, about:, etc.
+            # never file://, about:, etc.
+            if urlsplit(url).scheme not in ("http", "https"):
                 return self.reply(400, {"error": "Only http(s) pages can be fetched"})
             try:
                 self.reply(200, fetch(browser, url, q.get("wait_for", [None])[0]))
@@ -67,7 +72,8 @@ def make_server(browser, port: int = PORT) -> HTTPServer:
                 log.error("The browser died; exiting so the container restarts")
                 os._exit(1)
 
-        def log_message(self, fmt, *args):  # quieter than the default per-request stderr line
+        # quieter than the default per-request stderr line
+        def log_message(self, fmt, *args):
             log.debug(fmt, *args)
 
     # Single-threaded on purpose: Playwright's sync API must stay on one thread, and one page at a time is the plan.
@@ -75,7 +81,9 @@ def make_server(browser, port: int = PORT) -> HTTPServer:
 
 
 if __name__ == "__main__":
-    from camoucat.sync_api import Camoucat  # imported here so tests can load this file without the browser
+    from camoucat.sync_api import (
+        Camoucat,  # imported here so tests can load this file without the browser
+    )
 
     # Claim the host's own OS: canvas/WebGL stay genuine instead of noised (which reads as a hardened
     # Firefox). The Dockerfile deletes the other OSes' fonts, so don't change this without restoring them.

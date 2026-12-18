@@ -46,7 +46,9 @@ def blocked_reason(status: int, html: str) -> str | None:
 async def fetch_http(url: str) -> Page:
     try:
         async with AsyncSession(impersonate="chrome", timeout=30) as s:
-            r = await s.get(url, headers={"Accept-Language": ACCEPT_LANGUAGE}, allow_redirects=True)
+            r = await s.get(
+                url, headers={"Accept-Language": ACCEPT_LANGUAGE}, allow_redirects=True
+            )
     except Exception as e:
         raise FetchError(f"Couldn't reach the shop: {e}") from e
     return Page(r.text, r.status_code, "http")
@@ -56,7 +58,12 @@ async def final_url(url: str) -> str:
     """Where a short link (amzn.eu/d/…) leads, read from the redirects without downloading the page; `url` if unreachable."""
     try:
         async with AsyncSession(impersonate="chrome", timeout=15) as s:
-            async with s.stream("GET", url, headers={"Accept-Language": ACCEPT_LANGUAGE}, allow_redirects=True) as r:
+            async with s.stream(
+                "GET",
+                url,
+                headers={"Accept-Language": ACCEPT_LANGUAGE},
+                allow_redirects=True,
+            ) as r:
                 return r.url
     except Exception:
         return url
@@ -68,7 +75,10 @@ async def fetch_browser(url: str, wait_for: str | None = None) -> Page:
         raise FetchError(BROWSER_OFF)
     try:
         async with AsyncSession(timeout=90) as s:  # its page load is capped at ~70 s
-            r = await s.get(f"{BROWSER_URL}/fetch", params={"url": url, **({"wait_for": wait_for} if wait_for else {})})
+            r = await s.get(
+                f"{BROWSER_URL}/fetch",
+                params={"url": url, **({"wait_for": wait_for} if wait_for else {})},
+            )
     except Exception as e:
         raise FetchError(BROWSER_OFF) from e
     try:
@@ -76,5 +86,7 @@ async def fetch_browser(url: str, wait_for: str | None = None) -> Page:
     except ValueError:
         body = {}
     if r.status_code != 200 or "html" not in body:
-        raise FetchError(f"The browser couldn't load the page: {body.get('error') or f'HTTP {r.status_code}'}")
+        raise FetchError(
+            f"The browser couldn't load the page: {body.get('error') or f'HTTP {r.status_code}'}"
+        )
     return Page(body["html"], int(body.get("status") or 0), "browser")

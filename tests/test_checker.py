@@ -30,7 +30,8 @@ def net(monkeypatch):
     state = {"http": [], "browser": [], "sent": []}
 
     async def http(url):
-        return state.get(url, state["http"]).pop(0)  # per-URL queue when a test sets one
+        # per-URL queue when a test sets one
+        return state.get(url, state["http"]).pop(0)
 
     async def browser(url, wait_for=None):
         p = state["browser"].pop(0)
@@ -50,7 +51,10 @@ def product():
     with Session() as s:
         s.execute(delete(Product))
         s.execute(delete(Domain))
-        p = Product(target_price=Decimal("50"), listings=[Listing(url="https://shop.test/thing", domain="shop.test")])
+        p = Product(
+            target_price=Decimal(50),
+            listings=[Listing(url="https://shop.test/thing", domain="shop.test")],
+        )
         s.add(p)
         s.commit()
         return p.id
@@ -60,7 +64,11 @@ def load(pid):
     """The product's first shop and its price points."""
     with Session() as s:
         l = s.get(Product, pid).listings[0]
-        points = s.scalars(select(PricePoint).where(PricePoint.listing_id == l.id).order_by(PricePoint.id)).all()
+        points = s.scalars(
+            select(PricePoint)
+            .where(PricePoint.listing_id == l.id)
+            .order_by(PricePoint.id)
+        ).all()
         return l, [(pt.price, pt.in_stock) for pt in points]
 
 
@@ -69,7 +77,11 @@ async def test_auto_mode_falls_back_to_browser_and_learns_it(net, product):
     net["browser"] = [jsonld_page("60")]
     await checker.check_product(product)
     p, points = load(product)
-    assert (p.last_price, p.last_method, p.consecutive_failures) == (Decimal("60"), "browser", 0)
+    assert (p.last_price, p.last_method, p.consecutive_failures) == (
+        Decimal(60),
+        "browser",
+        0,
+    )
     with Session() as s:
         assert s.get(Domain, "shop.test").learned_fetch_mode == "browser"
 
@@ -80,14 +92,24 @@ async def test_auto_mode_falls_back_to_browser_and_learns_it(net, product):
 
 
 async def test_history_alerts_and_out_of_stock(net, product):
-    net["http"] = [jsonld_page("60"), jsonld_page("60"), jsonld_page(None, "OutOfStock"), jsonld_page(None, "OutOfStock"),
-                   jsonld_page("45")]
+    net["http"] = [
+        jsonld_page("60"),
+        jsonld_page("60"),
+        jsonld_page(None, "OutOfStock"),
+        jsonld_page(None, "OutOfStock"),
+        jsonld_page("45"),
+    ]
     for _ in range(5):
         await checker.check_product(product)
     p, points = load(product)
     # one point per change; out-of-stock carries the last price forward
-    assert points == [(Decimal("60"), True), (Decimal("60"), False), (Decimal("45"), True)]
-    assert (p.last_price, p.last_in_stock, p.lowest_price, p.highest_price) == (Decimal("45"), True, Decimal("45"), Decimal("60"))
+    assert points == [(Decimal(60), True), (Decimal(60), False), (Decimal(45), True)]
+    assert (p.last_price, p.last_in_stock, p.lowest_price, p.highest_price) == (
+        Decimal(45),
+        True,
+        Decimal(45),
+        Decimal(60),
+    )
     [msg] = net["sent"]
     assert "target" in msg and "Back in stock" in msg and "Lowest price" in msg
 
@@ -98,13 +120,15 @@ async def test_failures_never_store_a_price_and_alert_once(net, product):
     for _ in range(8):
         await checker.check_product(product)
     p, points = load(product)
-    assert points == [(Decimal("60"), True)]
-    assert p.last_price == Decimal("60") and p.consecutive_failures == 7
+    assert points == [(Decimal(60), True)]
+    assert p.last_price == Decimal(60) and p.consecutive_failures == 7
     assert "Couldn't find a price" in p.last_error
     assert len(net["sent"]) == 1 and "Couldn't find a price" in net["sent"][0]
 
 
-async def test_a_crashing_check_counts_as_a_failure_and_waits_its_turn(net, product, monkeypatch):
+async def test_a_crashing_check_counts_as_a_failure_and_waits_its_turn(
+    net, product, monkeypatch
+):
     def boom(*_):
         raise RuntimeError("unexpected")
 
@@ -114,20 +138,33 @@ async def test_a_crashing_check_counts_as_a_failure_and_waits_its_turn(net, prod
     p, points = load(product)
     assert points == [] and p.consecutive_failures == 1 and p.last_error
     with Session() as s:
-        assert not checker._due(s.get(Listing, p.id), checker.utcnow())  # not retried on the next loop
+        # not retried on the next loop
+        assert not checker._due(s.get(Listing, p.id), checker.utcnow())
 
 
 async def test_alerts_use_the_best_offer_across_shops(net, product):
     with Session() as s:
-        s.add(Listing(product_id=product, url="https://other.test/thing", domain="other.test"))
+        s.add(
+            Listing(
+                product_id=product, url="https://other.test/thing", domain="other.test"
+            )
+        )
         s.commit()
-    net["https://shop.test/thing"] = [jsonld_page("60"), jsonld_page("60", "OutOfStock")]
+    net["https://shop.test/thing"] = [
+        jsonld_page("60"),
+        jsonld_page("60", "OutOfStock"),
+    ]
     net["https://other.test/thing"] = [jsonld_page("70"), jsonld_page("48")]
-    await checker.check_product(product)  # 60 at shop, 70 at other: best 60, above the 50 target
+    # 60 at shop, 70 at other: best 60, above the 50 target
+    await checker.check_product(product)
     assert net["sent"] == []
-    await checker.check_product(product)  # shop sells out (best moves to other's 70), then other drops to 48
+    # shop sells out (best moves to other's 70), then other drops to 48
+    await checker.check_product(product)
     [msg] = net["sent"]
-    assert "at or below your target" in msg and "Cheapest at other.test: https://other.test/thing" in msg
+    assert (
+        "at or below your target" in msg
+        and "Cheapest at other.test: https://other.test/thing" in msg
+    )
     assert "Back in stock" not in msg  # the product never stopped being buyable
 
 
@@ -135,22 +172,37 @@ async def test_one_shop_selling_out_is_not_the_product_selling_out(net, product)
     with Session() as s:
         p = s.get(Product, product)
         p.target_price = None
-        s.add(Listing(product_id=product, url="https://other.test/thing", domain="other.test"))
+        s.add(
+            Listing(
+                product_id=product, url="https://other.test/thing", domain="other.test"
+            )
+        )
         s.commit()
-    net["https://shop.test/thing"] = [jsonld_page("60"), jsonld_page(None, "OutOfStock"), jsonld_page("60")]
-    net["https://other.test/thing"] = [jsonld_page("65"), jsonld_page("65"), jsonld_page("65")]
+    net["https://shop.test/thing"] = [
+        jsonld_page("60"),
+        jsonld_page(None, "OutOfStock"),
+        jsonld_page("60"),
+    ]
+    net["https://other.test/thing"] = [
+        jsonld_page("65"),
+        jsonld_page("65"),
+        jsonld_page("65"),
+    ]
     for _ in range(3):
         await checker.check_product(product)
-    assert net["sent"] == []  # other.test sold it the whole time: no "back in stock" when shop.test returns
+    # other.test sold it the whole time: no "back in stock" when shop.test returns
+    assert net["sent"] == []
 
 
-async def test_a_network_error_falls_back_to_browser_without_learning_it(net, product, monkeypatch):
+async def test_a_network_error_falls_back_to_browser_without_learning_it(
+    net, product, monkeypatch
+):
     async def unreachable(url):
         raise FetchError("Couldn't reach the shop: timed out")
 
     monkeypatch.setattr(checker, "fetch_http", unreachable)
     net["browser"] = [jsonld_page("60")]
     await checker.check_product(product)
-    assert load(product)[0].last_price == Decimal("60")
+    assert load(product)[0].last_price == Decimal(60)
     with Session() as s:
         assert s.get(Domain, "shop.test") is None

@@ -3,8 +3,24 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, create_engine, event
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    create_engine,
+    event,
+)
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'penny.db'}")
@@ -39,7 +55,8 @@ class Product(Base):
     __tablename__ = "products"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str | None] = mapped_column(Text)  # None: use the first listing's own title
+    # None: use the first listing's own title
+    name: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     interval_min: Mapped[int | None] = mapped_column(Integer)
 
@@ -51,7 +68,10 @@ class Product(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     listings: Mapped[list["Listing"]] = relationship(
-        back_populates="product", cascade="all, delete-orphan", passive_deletes=True, order_by="Listing.id"
+        back_populates="product",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Listing.id",
     )
 
     @property
@@ -71,11 +91,17 @@ class Product(Base):
 
     @property
     def lowest_price(self) -> Decimal | None:
-        return min((l.lowest_price for l in self.listings if l.lowest_price is not None), default=None)
+        return min(
+            (l.lowest_price for l in self.listings if l.lowest_price is not None),
+            default=None,
+        )
 
     @property
     def highest_price(self) -> Decimal | None:
-        return max((l.highest_price for l in self.listings if l.highest_price is not None), default=None)
+        return max(
+            (l.highest_price for l in self.listings if l.highest_price is not None),
+            default=None,
+        )
 
     @property
     def failing(self) -> list["Listing"]:
@@ -88,7 +114,9 @@ class Listing(Base):
     __tablename__ = "listings"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), index=True
+    )
     url: Mapped[str] = mapped_column(String, unique=True)
     domain: Mapped[str] = mapped_column(String, index=True)
     title: Mapped[str | None] = mapped_column(Text)  # the shop's own name for it
@@ -111,7 +139,10 @@ class Listing(Base):
 
     product: Mapped[Product] = relationship(back_populates="listings")
     points: Mapped[list["PricePoint"]] = relationship(
-        back_populates="listing", cascade="all, delete-orphan", passive_deletes=True, order_by="PricePoint.at"
+        back_populates="listing",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="PricePoint.at",
     )
 
 
@@ -121,7 +152,9 @@ class PricePoint(Base):
     __tablename__ = "price_points"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    listing_id: Mapped[int] = mapped_column(ForeignKey("listings.id", ondelete="CASCADE"), index=True)
+    listing_id: Mapped[int] = mapped_column(
+        ForeignKey("listings.id", ondelete="CASCADE"), index=True
+    )
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     price: Mapped[Decimal | None] = mapped_column(Money)
     in_stock: Mapped[bool | None] = mapped_column(Boolean)
@@ -154,7 +187,9 @@ def migrate() -> None:
     from alembic.config import Config
 
     if DATABASE_URL.startswith("sqlite:///"):
-        Path(DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+        Path(DATABASE_URL.removeprefix("sqlite:///")).parent.mkdir(
+            parents=True, exist_ok=True
+        )
     root = Path(__file__).resolve().parent.parent
     cfg = Config(str(root / "alembic.ini"))
     cfg.set_main_option("script_location", str(root / "migrations"))

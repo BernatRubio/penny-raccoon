@@ -42,18 +42,45 @@ def money(amount, currency=None) -> str:
     return f"{amount:,.2f}\u00a0{currency or ''}".strip()
 
 
-def reasons(old: Best, new: Best, lowest_before: Decimal | None, rules: Rules, currency: str | None = None) -> list[str]:
+def reasons(
+    old: Best,
+    new: Best,
+    lowest_before: Decimal | None,
+    rules: Rules,
+    currency: str | None = None,
+) -> list[str]:
     out = []
     p, op = new.price, old.price
-    if p is not None and rules.target_price is not None and p <= rules.target_price and (op is None or op > rules.target_price):
-        out.append(f"Price is {money(p, currency)}, at or below your target of {money(rules.target_price, currency)}")
-    if p is not None and op is not None and rules.drop_pct and p <= op * (1 - Decimal(rules.drop_pct) / 100):
+    if (
+        p is not None
+        and rules.target_price is not None
+        and p <= rules.target_price
+        and (op is None or op > rules.target_price)
+    ):
+        out.append(
+            f"Price is {money(p, currency)}, at or below your target of {money(rules.target_price, currency)}"
+        )
+    if (
+        p is not None
+        and op is not None
+        and rules.drop_pct
+        and p <= op * (1 - Decimal(rules.drop_pct) / 100)
+    ):
         pct = (op - p) / op * 100
-        out.append(f"Price dropped {pct:.0f}%, from {money(op, currency)} to {money(p, currency)}")
+        out.append(
+            f"Price dropped {pct:.0f}%, from {money(op, currency)} to {money(p, currency)}"
+        )
     if rules.notify_stock and old.in_stock is False and new.in_stock is True:
         out.append("Back in stock")
-    if rules.notify_atl and p is not None and lowest_before is not None and p < lowest_before:
-        out.append(f"Lowest price seen so far: {money(p, currency)} (was {money(lowest_before, currency)})")
+    if (
+        rules.notify_atl
+        and p is not None
+        and lowest_before is not None
+        and p < lowest_before
+    ):
+        out.append(
+            f"Lowest price seen so far: {money(p, currency)} (was {money(lowest_before, currency)})"
+        )
     return out
 
 
@@ -92,7 +119,10 @@ async def send(title: str, body: str) -> bool:
     ap = apprise.Apprise()
     for u in urls:
         if not ap.add(u):
-            log.warning("Ignoring a notification URL Apprise doesn't understand: %s", u.split("://")[0] + "://…")
+            log.warning(
+                "Ignoring a notification URL Apprise doesn't understand: %s",
+                u.split("://")[0] + "://…",
+            )
     ok = bool(await ap.async_notify(title=title, body=body))
     if not ok:
         log.warning("Couldn't deliver the alert %r to every notification URL", title)
