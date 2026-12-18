@@ -32,4 +32,12 @@ dev = [
     "httpx2>=2.18.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]
+
+[tool.basedpyright]
+typeCheckingMode = "standard"  # the default ("all") mostly flags untyped library calls
+# Tests read rows they just wrote (`s.get(Product, pid).name`): a None there fails the test anyway.
+executionEnvironments = [
+  { root = "tests", extraPaths = ["."], reportOptionalMemberAccess = false, reportOptionalSubscript = false },
 ]
