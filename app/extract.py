@@ -46,7 +46,8 @@ def parse_price(value) -> Decimal | None:
         d = Decimal(str(value))
     else:
         text = str(value).strip()
-        if re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", text):  # '1.299' is Spanish for 1299, never 1.30
+        # '1.299' is Spanish for 1299, never 1.30
+        if re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+", text):
             text = text.replace(".", "")
         try:
             d = Decimal(text)  # schema.org prices are plain dot-decimal strings
@@ -63,7 +64,9 @@ def parse_currency(text) -> str | None:
     text = str(text).strip()
     if len(text) == 3 and text.isalpha():
         return text.upper()
-    return {"€": "EUR", "$": "USD", "£": "GBP"}.get(Price.fromstring(text).currency)
+    return {"€": "EUR", "$": "USD", "£": "GBP"}.get(
+        Price.fromstring(text).currency or ""
+    )
 
 
 def parse_stock(value) -> bool | None:
@@ -74,6 +77,7 @@ def parse_stock(value) -> bool | None:
 
 
 # --- store selectors ---------------------------------------------------------------
+
 
 def _select(doc, spec: str) -> str | None:
     """'css' gives the element text, 'css@attr' an attribute. First non-empty match wins."""
@@ -93,21 +97,31 @@ def _first(doc, specs) -> str | None:
 
 
 def from_selectors(doc, selectors: dict) -> Extracted:
-    out = Extracted(title=_first(doc, selectors.get("title")), image=_first(doc, selectors.get("image")))
+    out = Extracted(
+        title=_first(doc, selectors.get("title")),
+        image=_first(doc, selectors.get("image")),
+    )
     if raw := _first(doc, selectors.get("price")):
         out.price, out.currency = parse_price(raw), parse_currency(raw)
-    if stock := selectors.get("in_stock"):
-        if text := _first(doc, stock["selector"]):
-            out.in_stock = not any(m.lower() in text.lower() for m in stock.get("out_if_contains", []))
+    if (stock := selectors.get("in_stock")) and (
+        text := _first(doc, stock["selector"])
+    ):
+        out.in_stock = not any(
+            m.lower() in text.lower() for m in stock.get("out_if_contains", [])
+        )
     return out
 
 
 # --- schema.org (JSON-LD and microdata) --------------------------------------------
 
+
 def _is_product(node: dict) -> bool:
     types = node.get("@type")
     types = types if isinstance(types, list) else [types]
-    return any(t in ("Product", "ProductGroup", "IndividualProduct", "ProductModel") for t in types)
+    return any(
+        t in ("Product", "ProductGroup", "IndividualProduct", "ProductModel")
+        for t in types
+    )
 
 
 def _products(node):
@@ -153,11 +167,16 @@ def from_schema(items: list, page_url: str) -> Extracted:
         for o in _as_list(product.get("offers")):
             if isinstance(o, dict):
                 offers.append(o)
-                offers.extend(x for x in _as_list(o.get("offers")) if isinstance(x, dict))  # AggregateOffer
+                # AggregateOffer
+                offers.extend(
+                    x for x in _as_list(o.get("offers")) if isinstance(x, dict)
+                )
         # shortcut: with several offers, prefer the one for this exact URL, else the first priced one;
         # upgrade to sku/variant matching if a store's variants show the wrong price.
         offers.sort(key=lambda o: o.get("url") != page_url)
-        found = Extracted(title=product.get("name") or None, image=_image(product.get("image")))
+        found = Extracted(
+            title=product.get("name") or None, image=_image(product.get("image"))
+        )
         for offer in offers:
             if (price := _offer_price(offer)) is not None:
                 found.price = price
@@ -165,7 +184,14 @@ def from_schema(items: list, page_url: str) -> Extracted:
                 found.in_stock = parse_stock(offer.get("availability"))
                 break
         else:  # no priced offer: an out-of-stock listing often omits the price but still says so
-            found.in_stock = next((s for o in offers if (s := parse_stock(o.get("availability"))) is not None), None)
+            found.in_stock = next(
+                (
+                    s
+                    for o in offers
+                    if (s := parse_stock(o.get("availability"))) is not None
+                ),
+                None,
+            )
         out.fill(found, "")
         if out.price is not None:
             break
@@ -173,6 +199,7 @@ def from_schema(items: list, page_url: str) -> Extracted:
 
 
 # --- meta tags ---------------------------------------------------------------------
+
 
 def from_meta(doc) -> Extracted:
     def meta(*names):
@@ -182,18 +209,24 @@ def from_meta(doc) -> Extracted:
                     return el.get("content").strip()
         return None
 
-    price = meta("product:price:amount", "og:price:amount") or _first(doc, ["[itemprop=price]@content", "[itemprop=price]"])
+    price = meta("product:price:amount", "og:price:amount") or _first(
+        doc, ["[itemprop=price]@content", "[itemprop=price]"]
+    )
     title = meta("og:title") or _first(doc, "title")
     return Extracted(
         title=title,
         image=meta("og:image", "twitter:image"),
         price=parse_price(price),
-        currency=parse_currency(meta("product:price:currency", "og:price:currency") or _first(doc, ["[itemprop=priceCurrency]@content"])),
+        currency=parse_currency(
+            meta("product:price:currency", "og:price:currency")
+            or _first(doc, ["[itemprop=priceCurrency]@content"])
+        ),
         in_stock=parse_stock(meta("product:availability", "og:availability")),
     )
 
 
 # --- entry point -------------------------------------------------------------------
+
 
 def extract(html: str, url: str, store: Store | None = None) -> Extracted:
     # lxml refuses text that starts with an XML declaration (XHTML pages) and blank pages.
@@ -202,7 +235,13 @@ def extract(html: str, url: str, store: Store | None = None) -> Extracted:
     out = Extracted()
     if store and store.selectors:
         out.fill(from_selectors(doc, store.selectors), "selectors")
-    data = extruct.extract(html, base_url=url, syntaxes=["json-ld", "microdata"], uniform=True, errors="ignore")
+    data = extruct.extract(
+        html,
+        base_url=url,
+        syntaxes=["json-ld", "microdata"],
+        uniform=True,
+        errors="ignore",
+    )
     out.fill(from_schema(data.get("json-ld", []), url), "json-ld")
     out.fill(from_schema(data.get("microdata", []), url), "microdata")
     out.fill(from_meta(doc), "meta")

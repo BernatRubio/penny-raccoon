@@ -165,7 +165,8 @@ selectors:             # 'css' = element text, 'css@attr' = attribute; first mat
 ```sh
 uv sync
 uv run pytest                                          # offline: uses saved pages in tests/fixtures
-DATA_DIR=./data uv run uvicorn app.main:app --reload
+uv run ruff format . && uv run ruff check --fix .      # what CI checks
+DATA_DIR=./data uv run --env-file .env uvicorn app.main:app --reload   # needs .env (cp .env.example .env)
 uv run python -m app.check URL --save tests/fixtures/shop.html.gz   # capture a page as a test fixture
 docker compose --profile browser build && ./tests/smoke.sh --browser  # the containers, as CI tests them
 ```

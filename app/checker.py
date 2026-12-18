@@ -5,7 +5,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -13,7 +13,6 @@ from app import alerts
 from app.db import Domain, Listing, PricePoint, Product, Session, utcnow
 from app.extract import Extracted, extract
 from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
-from app.history import Offer, best_of
 from app.stores import Store, host_of, load_stores, match_store
 
 log = logging.getLogger(__name__)
@@ -23,7 +22,8 @@ DOMAIN_SPACING_S = float(os.environ.get("DOMAIN_SPACING_S", "10"))
 LOOP_EVERY_S = 60
 
 _http_slots = asyncio.Semaphore(4)
-_browser_slots = asyncio.Semaphore(1)  # one Camoucat page at a time keeps the browser container small
+# one Camoucat page at a time keeps the browser container small
+_browser_slots = asyncio.Semaphore(1)
 _domain_locks: dict[str, asyncio.Lock] = {}
 _domain_last: dict[str, float] = {}
 _in_flight: set[int] = set()
@@ -54,11 +54,19 @@ async def _polite(domain: str):
         _domain_last[domain] = time.monotonic()
 
 
-async def read_product(url: str, store: Store | None, learned_mode: str | None = None, force_mode: str | None = None) -> Reading:
-    mode = force_mode or (store.fetch if store and store.fetch != "auto" else None) or learned_mode or "auto"
+async def read_product(
+    url: str, store: Store | None, learned_mode: str | None = None
+) -> Reading:
+    mode = (
+        (store.fetch if store and store.fetch != "auto" else None)
+        or learned_mode
+        or "auto"
+    )
     domain = host_of(url)
     problem = None
-    reachable = True  # a network error says nothing about whether the shop blocks plain HTTP
+    reachable = (
+        True  # a network error says nothing about whether the shop blocks plain HTTP
+    )
 
     if mode in ("auto", "http"):
         await _polite(domain)
@@ -70,7 +78,11 @@ async def read_product(url: str, store: Store | None, learned_mode: str | None =
                 ex = extract(page.html, url, store)
                 if usable(ex):
                     return Reading(ex, "http", None)
-                problem = "Couldn't find a price on the page" if page.status < 400 else f"The shop answered HTTP {page.status}"
+                problem = (
+                    "Couldn't find a price on the page"
+                    if page.status < 400
+                    else f"The shop answered HTTP {page.status}"
+                )
         except FetchError as e:
             problem, reachable = str(e), False
         if mode == "http":
@@ -86,7 +98,11 @@ async def read_product(url: str, store: Store | None, learned_mode: str | None =
         return Reading(None, "browser", f"{reason}, even in the browser")
     ex = extract(page.html, url, store)
     if not usable(ex):
-        return Reading(None, "browser", "Couldn't find a price on the page, even in the browser. Is this a product page?")
+        return Reading(
+            None,
+            "browser",
+            "Couldn't find a price on the page, even in the browser. Is this a product page?",
+        )
     # shortcut: once a shop needs the browser it stays that way; retry HTTP now and then if shops relax.
     return Reading(ex, "browser", None, learned_browser=(mode == "auto" and reachable))
 
@@ -96,13 +112,19 @@ def next_check_at(listing: Listing):
     if listing.last_checked_at is None:
         return None
     interval = listing.product.interval_min or CHECK_INTERVAL_MIN
-    jitter = 0.9 + 0.2 * ((listing.id * 7919) % 100) / 100  # fixed per listing, spreads checks over ±10%
+    # fixed per listing, spreads checks over ±10%
+    jitter = 0.9 + 0.2 * ((listing.id * 7919) % 100) / 100
     return listing.last_checked_at + timedelta(minutes=interval * jitter)
 
 
+def soonest(times: list[datetime | None]) -> datetime | None:
+    """The earliest of `times`; None (check right away) if any of them is None, or there are none."""
+    known = [t for t in times if t is not None]
+    return min(known) if known and len(known) == len(times) else None
+
+
 def product_next_check(product: Product):
-    times = [next_check_at(l) for l in product.listings]
-    return None if None in times else min(times, default=None)
+    return soonest([next_check_at(l) for l in product.listings])
 
 
 def _due(listing: Listing, now) -> bool:
@@ -110,14 +132,12 @@ def _due(listing: Listing, now) -> bool:
     return nxt is None or nxt <= now
 
 
-def offers(product: Product):
-    return [Offer(l.last_price, l.last_in_stock) for l in product.listings]
-
-
 async def check_product(product_id: int) -> None:
     """Check every shop of a product (the "Check now" button)."""
     with Session() as s:
-        ids = list(s.scalars(select(Listing.id).where(Listing.product_id == product_id)))
+        ids = list(
+            s.scalars(select(Listing.id).where(Listing.product_id == product_id))
+        )
     await asyncio.gather(*(check_listing(i) for i in ids))
 
 
@@ -132,8 +152,13 @@ async def check_listing(listing_id: int) -> None:
         # Count it as a failed check, so it waits for its next turn instead of being retried every loop.
         with Session() as s:
             if l := s.get(Listing, listing_id):
-                l.last_checked_at, l.consecutive_failures = utcnow(), l.consecutive_failures + 1
-                l.last_error = "Something went wrong reading this page (details in the app's log)"
+                l.last_checked_at, l.consecutive_failures = (
+                    utcnow(),
+                    l.consecutive_failures + 1,
+                )
+                l.last_error = (
+                    "Something went wrong reading this page (details in the app's log)"
+                )
                 s.commit()
     finally:
         _in_flight.discard(listing_id)
@@ -160,27 +185,43 @@ async def _check(listing_id: int) -> None:
         l.last_checked_at = now
         l.last_method = reading.mode
 
-        if reading.error:
+        if (ex := reading.data) is None:
             l.consecutive_failures += 1
             l.last_error = reading.error
             log.info("Check failed for %s: %s", url, reading.error)
             if l.consecutive_failures == alerts.FAILURES_BEFORE_ALERT:
-                to_send.append((f"Can't read {p.title or domain} at {domain}", f"{reading.error}.\n{url}"))
+                to_send.append(
+                    (
+                        f"Can't read {p.title or domain} at {domain}",
+                        f"{reading.error}.\n{url}",
+                    )
+                )
         else:
-            ex = reading.data
-            before, lowest_before = best_of(offers(p)), p.lowest_price
-            in_stock = ex.in_stock if ex.in_stock is not None else (True if ex.price is not None else None)
+            before, lowest_before = p.offer, p.lowest_price
+            in_stock = (
+                ex.in_stock
+                if ex.in_stock is not None
+                else (True if ex.price is not None else None)
+            )
             # An out-of-stock page often hides the price: carry the last known one forward.
             price = ex.price if ex.price is not None else l.last_price
             if (price, in_stock) != (l.last_price, l.last_in_stock) or not l.points:
-                s.add(PricePoint(listing_id=l.id, at=now, price=price, in_stock=in_stock))
+                s.add(
+                    PricePoint(listing_id=l.id, at=now, price=price, in_stock=in_stock)
+                )
             l.title = l.title or ex.title
             l.image_url = l.image_url or ex.image
             l.currency = ex.currency or l.currency
             l.last_price, l.last_in_stock = price, in_stock
             if price is not None:
-                l.lowest_price = min(price, l.lowest_price) if l.lowest_price is not None else price
-                l.highest_price = max(price, l.highest_price) if l.highest_price is not None else price
+                l.lowest_price = (
+                    min(price, l.lowest_price) if l.lowest_price is not None else price
+                )
+                l.highest_price = (
+                    max(price, l.highest_price)
+                    if l.highest_price is not None
+                    else price
+                )
             l.last_success_at = now
             l.consecutive_failures = 0
             l.last_error = None
@@ -188,9 +229,17 @@ async def _check(listing_id: int) -> None:
                 s.merge(Domain(domain=domain, learned_fetch_mode="browser"))
 
             # Alerts look at the product's best offer across all its shops, before and after this check.
-            rules = alerts.Rules(p.target_price, p.drop_pct, p.notify_stock, p.notify_atl)
+            rules = alerts.Rules(
+                p.target_price, p.drop_pct, p.notify_stock, p.notify_atl
+            )
             best = p.best
-            if why := alerts.reasons(before, best_of(offers(p)), lowest_before, rules, best.currency if best else l.currency):
+            if why := alerts.reasons(
+                before,
+                p.offer,
+                lowest_before,
+                rules,
+                best.currency if best else l.currency,
+            ):
                 where = f"Cheapest at {best.domain}: {best.url}" if best else url
                 to_send.append((p.title or domain, "\n".join(why) + f"\n{where}"))
         s.commit()

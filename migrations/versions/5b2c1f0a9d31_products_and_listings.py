@@ -6,15 +6,15 @@ Revision ID: 5b2c1f0a9d31
 Revises: 1e9903f35380
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
 
 revision: str = "5b2c1f0a9d31"
-down_revision: Union[str, Sequence[str], None] = "1e9903f35380"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = "1e9903f35380"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 Money = sa.Numeric(12, 2)
 
@@ -42,7 +42,12 @@ def upgrade() -> None:
     op.create_table(
         "listings",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("product_id", sa.Integer(), sa.ForeignKey("products.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "product_id",
+            sa.Integer(),
+            sa.ForeignKey("products.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("url", sa.String(), nullable=False, unique=True),
         sa.Column("domain", sa.String(), nullable=False),
         sa.Column("title", sa.Text()),
@@ -71,12 +76,19 @@ def upgrade() -> None:
     op.create_table(
         "new_price_points",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("listing_id", sa.Integer(), sa.ForeignKey("listings.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "listing_id",
+            sa.Integer(),
+            sa.ForeignKey("listings.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("at", sa.DateTime(), nullable=False),
         sa.Column("price", Money),
         sa.Column("in_stock", sa.Boolean()),
     )
-    op.execute("INSERT INTO new_price_points (id, listing_id, at, price, in_stock) SELECT id, product_id, at, price, in_stock FROM price_points")
+    op.execute(
+        "INSERT INTO new_price_points (id, listing_id, at, price, in_stock) SELECT id, product_id, at, price, in_stock FROM price_points"
+    )
     op.drop_table("price_points")  # its index goes with it
     op.rename_table("new_price_points", "price_points")
     op.create_index("ix_price_points_listing_id", "price_points", ["listing_id"])
@@ -86,4 +98,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # shortcut: no way back once products hold several shops; restore a backup of penny.db instead.
-    raise NotImplementedError("Restore a backup of penny.db to go back before shop grouping")
+    raise NotImplementedError(
+        "Restore a backup of penny.db to go back before shop grouping"
+    )

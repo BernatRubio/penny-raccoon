@@ -36,7 +36,8 @@ class Store:
     selectors: dict = field(default_factory=dict)
 
     def canonicalize(self, url: str) -> str | None:
-        if not self.canonical_pattern:
+        # the loader allows both or neither
+        if not (self.canonical_pattern and self.canonical_url):
             return None
         parts = urlsplit(url)
         m = re.search(self.canonical_pattern, parts.path)
@@ -96,5 +97,11 @@ def clean_url(url: str, store: Store | None = None) -> str:
         raise ValueError(f"Not a web address: {url!r}")
     if store and (canon := store.canonicalize(url)):
         return canon
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not TRACKING_PARAMS.match(k)]
-    return urlunsplit((parts.scheme, parts.netloc.lower(), parts.path, urlencode(query), ""))
+    query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not TRACKING_PARAMS.match(k)
+    ]
+    return urlunsplit(
+        (parts.scheme, parts.netloc.lower(), parts.path, urlencode(query), "")
+    )

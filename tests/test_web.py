@@ -10,6 +10,8 @@ from sqlalchemy import delete
 
 from app import main
 from app.db import Listing, NotifyTarget, PricePoint, Product, Session, utcnow
+from app.format import TZ, money
+from app.history import ProductHistory
 
 client = TestClient(main.app)  # no `with`: the background check loop stays off
 ORIGIN = {"Origin": "http://testserver"}
@@ -17,28 +19,53 @@ ORIGIN = {"Origin": "http://testserver"}
 
 @pytest.mark.parametrize(
     "amount,cur,text",
-    [(D("1234.5"), "EUR", "1.234,50\u00a0€"), (D("34.63"), "EUR", "34,63\u00a0€"), (D("9"), "GBP", "£9.00"), (D("5"), "CHF", "5.00\u00a0CHF"), (None, "EUR", "–")],
+    [
+        (D("1234.5"), "EUR", "1.234,50\u00a0€"),
+        (D("34.63"), "EUR", "34,63\u00a0€"),
+        (D(9), "GBP", "£9.00"),
+        (D(5), "CHF", "5.00\u00a0CHF"),
+        (None, "EUR", "–"),
+    ],
 )
 def test_money(amount, cur, text):
-    assert main.money(amount, cur) == text
+    assert money(amount, cur) == text
 
 
 @pytest.fixture
 def stash(monkeypatch):
-    monkeypatch.setattr(main, "_spawn", lambda coro: coro.close())  # don't fetch anything
+    # don't fetch anything
+    monkeypatch.setattr(main, "_spawn", lambda coro: coro.close())
     now = utcnow()
     with Session() as s:
         s.execute(delete(Product))
         s.execute(delete(NotifyTarget))
 
         def product(name, history):
-            l = Listing(url=f"https://shop.test/{name}", domain="shop.test", title=name, currency="EUR", last_checked_at=now)
+            l = Listing(
+                url=f"https://shop.test/{name}",
+                domain="shop.test",
+                title=name,
+                currency="EUR",
+                last_checked_at=now,
+            )
             s.add(Product(name=name, listings=[l]))
             s.flush()
             for hours_ago, price, stock in history:
-                s.add(PricePoint(listing_id=l.id, at=now - timedelta(hours=hours_ago), price=D(price), in_stock=stock))
+                s.add(
+                    PricePoint(
+                        listing_id=l.id,
+                        at=now - timedelta(hours=hours_ago),
+                        price=D(price),
+                        in_stock=stock,
+                    )
+                )
             prices = [D(h[1]) for h in history]
-            l.last_price, l.last_in_stock, l.lowest_price, l.highest_price = prices[-1], history[-1][2], min(prices), max(prices)
+            l.last_price, l.last_in_stock, l.lowest_price, l.highest_price = (
+                prices[-1],
+                history[-1][2],
+                min(prices),
+                max(prices),
+            )
 
         product("cheaper", [(100, "50", True), (1, "40", True)])
         product("restocked", [(100, "20", False), (1, "20", True)])
@@ -57,24 +84,35 @@ def rows_by_title(since, show=""):
 def test_table_moves_highlights_and_filters(stash):
     ctx, rows = rows_by_title(stash - timedelta(hours=10))
     assert {t: (r.move.kind if r.move else None) for t, r in rows.items()} == {
-        "cheaper": "drop", "restocked": "back", "pricier": "rise", "same": None,
+        "cheaper": "drop",
+        "restocked": "back",
+        "pricier": "rise",
+        "same": None,
     }
     assert rows["cheaper"].move.pct == 20
     # only good news since the visit is highlighted, and it comes first
     assert {t for t, r in rows.items() if r.is_new} == {"cheaper", "restocked"}
     assert [r.is_new for r in ctx["rows"]] == [True, True, False, False]
-    assert dict((k, n) for k, _, n in ctx["chips"]) == {"good": 0, "dropped": 1, "back": 1, "problems": 0, "paused": 0}
+    assert {k: n for k, _, n in ctx["chips"]} == {
+        "good": 0,
+        "dropped": 1,
+        "back": 1,
+        "problems": 0,
+        "paused": 0,
+    }
 
     _, dropped = rows_by_title(stash - timedelta(hours=10), "dropped")
     assert list(dropped) == ["cheaper"]
-    _, old_visit = rows_by_title(stash - timedelta(minutes=10))  # changes happened before this visit
+    # changes happened before this visit
+    _, old_visit = rows_by_title(stash - timedelta(minutes=10))
     assert not any(r.is_new for r in old_visit.values())
 
 
 def test_visit_window(stash):
     client.cookies.clear()
     first = client.get("/")
-    assert "Your products" in first.text and "is-new" not in first.text  # first visit: nothing to compare
+    # first visit: nothing to compare
+    assert "Your products" in first.text and "is-new" not in first.text
     long_ago = (stash - timedelta(hours=10)).isoformat(timespec="seconds")
     client.cookies.clear()
     client.cookies.set("seen_at", long_ago, domain="testserver.local")
@@ -88,10 +126,20 @@ def test_visit_window(stash):
 def test_actions_return_to_the_list_but_never_off_site(stash):
     with Session() as s:
         pid = s.query(Product).filter_by(name="same").one().id
-    r = client.post(f"/p/{pid}/toggle", data={"next": "/?show=paused"}, headers=ORIGIN, follow_redirects=False)
+    r = client.post(
+        f"/p/{pid}/toggle",
+        data={"next": "/?show=paused"},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
     assert r.headers["location"] == "/?show=paused"
     for evil in ("//evil.test/x", "https://evil.test", "/\\evil.test"):
-        r = client.post(f"/p/{pid}/toggle", data={"next": evil}, headers=ORIGIN, follow_redirects=False)
+        r = client.post(
+            f"/p/{pid}/toggle",
+            data={"next": evil},
+            headers=ORIGIN,
+            follow_redirects=False,
+        )
         assert r.headers["location"] == f"/p/{pid}", evil
 
 
@@ -102,15 +150,35 @@ def test_settings_panel_notification_addresses(monkeypatch, stash):
     r = client.get("/settings", follow_redirects=False)
     assert r.headers["location"] == "/?settings=open"
     r = client.post("/settings/notifications", data={"url": "not a thing"}, headers=HX)
-    assert r.status_code == 400 and "isn&#39;t one Apprise understands" in r.text and 'value="not a thing"' in r.text
+    assert (
+        r.status_code == 400
+        and "isn&#39;t one Apprise understands" in r.text
+        and 'value="not a thing"' in r.text
+    )
     assert "<html" not in r.text  # the panel's content only, not a whole page
-    client.post("/settings/notifications", data={"url": "ntfy://ntfy.sh/my-secret-topic"}, headers=HX)
-    panel = client.post("/settings/notifications", data={"url": "ntfy://ntfy.sh/my-secret-topic"}, headers=HX).text  # no duplicate
-    assert panel.count("my…ic") == 1 and "my-secret-topic" not in panel and "SECRETTOKEN" not in panel  # secrets masked
+    client.post(
+        "/settings/notifications",
+        data={"url": "ntfy://ntfy.sh/my-secret-topic"},
+        headers=HX,
+    )
+    panel = client.post(
+        "/settings/notifications",
+        data={"url": "ntfy://ntfy.sh/my-secret-topic"},
+        headers=HX,
+    ).text  # no duplicate
+    # secrets masked
+    assert (
+        panel.count("my…ic") == 1
+        and "my-secret-topic" not in panel
+        and "SECRETTOKEN" not in panel
+    )
     assert "Set in .env" in panel
     from app import alerts
 
-    assert alerts.notify_urls() == ["tgram://123456:SECRETTOKEN/987654", "ntfy://ntfy.sh/my-secret-topic"]
+    assert alerts.notify_urls() == [
+        "tgram://123456:SECRETTOKEN/987654",
+        "ntfy://ntfy.sh/my-secret-topic",
+    ]
     sent = []
 
     async def fake_send(title, body):
@@ -127,26 +195,61 @@ def test_settings_panel_notification_addresses(monkeypatch, stash):
 
 
 def test_add_share_and_csrf(stash, monkeypatch):
-    r = client.post("/products", data={"urls": "https://www.amazon.es/Thing/dp/B09B8X9RGM?tag=x-21"}, headers=ORIGIN, follow_redirects=False)
+    r = client.post(
+        "/products",
+        data={"urls": "https://www.amazon.es/Thing/dp/B09B8X9RGM?tag=x-21"},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
     assert r.status_code == 303
     with Session() as s:
-        assert s.query(Listing).filter_by(url="https://www.amazon.es/dp/B09B8X9RGM").count() == 1
+        assert (
+            s.query(Listing)
+            .filter_by(url="https://www.amazon.es/dp/B09B8X9RGM")
+            .count()
+            == 1
+        )
 
-    r = client.post("/share", data={"text": "Mira https://www.amazon.es/dp/B09B8X9RGM"}, headers={"Origin": "null"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/p/")  # same product, not a duplicate
+    r = client.post(
+        "/share",
+        data={"text": "Mira https://www.amazon.es/dp/B09B8X9RGM"},
+        headers={"Origin": "null"},
+        follow_redirects=False,
+    )
+    # same product, not a duplicate
+    assert r.status_code == 303 and r.headers["location"].startswith("/p/")
     same_product = r.headers["location"]
 
     async def follow(url):
-        assert url == "https://amzn.eu/d/5hXyZab"  # only links that don't fit the shop's canonical rule are followed
+        # only links that don't fit the shop's canonical rule are followed
+        assert url == "https://amzn.eu/d/5hXyZab"
         return "https://www.amazon.es/Thing/dp/B09B8X9RGM?ref_=x"
-    monkeypatch.setattr(main, "final_url", follow)
-    r = client.post("/share", data={"text": "Mira https://amzn.eu/d/5hXyZab"}, headers={"Origin": "null"}, follow_redirects=False)
-    assert r.headers["location"] == same_product  # the app's short link is the same product too
 
-    assert client.post("/products", data={"urls": "https://x.test/a"}, headers={"Origin": "https://evil.test"}).status_code == 403
+    monkeypatch.setattr(main, "final_url", follow)
+    r = client.post(
+        "/share",
+        data={"text": "Mira https://amzn.eu/d/5hXyZab"},
+        headers={"Origin": "null"},
+        follow_redirects=False,
+    )
+    # the app's short link is the same product too
+    assert r.headers["location"] == same_product
+
+    assert (
+        client.post(
+            "/products",
+            data={"urls": "https://x.test/a"},
+            headers={"Origin": "https://evil.test"},
+        ).status_code
+        == 403
+    )
     assert client.post("/p/1/delete", headers={"Origin": "null"}).status_code == 403
     r = client.post("/products", data={"urls": "just words"}, headers=ORIGIN)
-    assert r.status_code == 400 and "No web address found" in r.text and r.headers["HX-Push-Url"] == "/"
+    assert (
+        r.status_code == 400
+        and "No web address found" in r.text
+        and r.headers["HX-Push-Url"] == "/"
+    )
 
 
 def test_bad_alert_input_is_explained(stash):
@@ -154,24 +257,43 @@ def test_bad_alert_input_is_explained(stash):
         pid = s.query(Product).filter_by(name="same").one().id
     r = client.post(f"/p/{pid}/rules", data={"target_price": "abc"}, headers=ORIGIN)
     assert r.status_code == 400 and "isn&#39;t a price" in r.text
-    for field, value in (("target_price", "nan"), ("interval_min", "²")):  # once crashed with a 500
-        assert client.post(f"/p/{pid}/rules", data={field: value}, headers=ORIGIN).status_code == 400
-    r = client.post(f"/p/{pid}/rules", data={"drop_pct": "0.5", "target_price": "29,90"}, headers=ORIGIN)
+    # once crashed with a 500
+    for field, value in (("target_price", "nan"), ("interval_min", "²")):
+        assert (
+            client.post(
+                f"/p/{pid}/rules", data={field: value}, headers=ORIGIN
+            ).status_code
+            == 400
+        )
+    r = client.post(
+        f"/p/{pid}/rules",
+        data={"drop_pct": "0.5", "target_price": "29,90"},
+        headers=ORIGIN,
+    )
     assert r.status_code == 400 and "whole percentage from 1 to 99" in r.text
-    assert r.headers["HX-Push-Url"] == f"/p/{pid}"  # the address bar stays on the product, not /rules
-    assert 'value="0.5" aria-invalid="true"' in r.text and 'value="29,90"' in r.text  # what you typed is kept
+    # the address bar stays on the product, not /rules
+    assert r.headers["HX-Push-Url"] == f"/p/{pid}"
+    # what you typed is kept
+    assert 'value="0.5" aria-invalid="true"' in r.text and 'value="29,90"' in r.text
     # htmx drops 4xx responses unless told otherwise; without this config every error above is invisible
     assert '"[234].."' in r.text and '"swap": true' in r.text
     with Session() as s:
-        assert s.get(Product, pid).target_price is None  # nothing saved from a rejected form
-    r = client.post(f"/p/{pid}/rules", data={"target_price": "29,90", "drop_pct": "10"}, headers=ORIGIN, follow_redirects=False)
+        # nothing saved from a rejected form
+        assert s.get(Product, pid).target_price is None
+    r = client.post(
+        f"/p/{pid}/rules",
+        data={"target_price": "29,90", "drop_pct": "10"},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
     assert r.status_code == 303
     with Session() as s:
         p = s.get(Product, pid)
         assert (p.target_price, p.drop_pct, p.notify_stock) == (D("29.90"), 10, False)
-    client.post(f"/p/{pid}/rules", data={"target_price": "1.299"}, headers=ORIGIN)  # Spanish thousands, not 1,30 €
+    # Spanish thousands, not 1,30 €
+    client.post(f"/p/{pid}/rules", data={"target_price": "1.299"}, headers=ORIGIN)
     with Session() as s:
-        assert s.get(Product, pid).target_price == D("1299")
+        assert s.get(Product, pid).target_price == D(1299)
 
 
 def test_busy_labels_follow_only_the_submitting_form():
@@ -193,113 +315,203 @@ def ids_by_name():
 
 def test_add_and_remove_shops(stash):
     pid = ids_by_name()["same"]
-    r = client.post(f"/p/{pid}/shops", data={"urls": "https://other.test/same-thing"}, headers=ORIGIN, follow_redirects=False)
+    r = client.post(
+        f"/p/{pid}/shops",
+        data={"urls": "https://other.test/same-thing"},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
     assert r.status_code == 303
     # a link already tracked as another product moves over, and the emptied product disappears
-    client.post(f"/p/{pid}/shops", data={"urls": "https://shop.test/pricier"}, headers=ORIGIN)
+    client.post(
+        f"/p/{pid}/shops", data={"urls": "https://shop.test/pricier"}, headers=ORIGIN
+    )
     with Session() as s:
         p = s.get(Product, pid)
-        assert sorted(l.url for l in p.listings) == ["https://other.test/same-thing", "https://shop.test/pricier", "https://shop.test/same"]
+        assert sorted(l.url for l in p.listings) == [
+            "https://other.test/same-thing",
+            "https://shop.test/pricier",
+            "https://shop.test/same",
+        ]
         assert s.query(Product).filter_by(name="pricier").count() == 0
-        assert p.best.url == "https://shop.test/pricier"  # 12 € beats 30 € (other.test isn't read yet)
+        # 12 € beats 30 € (other.test isn't read yet)
+        assert p.best.url == "https://shop.test/pricier"
         lids = {l.url: l.id for l in p.listings}
     r = client.post(f"/p/{pid}/shops", data={"urls": "nope"}, headers=ORIGIN)
-    assert r.status_code == 400 and 'id="shop-error"' in r.text and r.headers["HX-Push-Url"] == f"/p/{pid}"
+    assert (
+        r.status_code == 400
+        and 'id="shop-error"' in r.text
+        and r.headers["HX-Push-Url"] == f"/p/{pid}"
+    )
 
     for url in ("https://other.test/same-thing", "https://shop.test/pricier"):
         client.post(f"/p/{pid}/shops/{lids[url]}/delete", headers=ORIGIN)
-    client.post(f"/p/{pid}/shops/{lids['https://shop.test/same']}/delete", headers=ORIGIN)  # the last shop stays
+    # the last shop stays
+    client.post(
+        f"/p/{pid}/shops/{lids['https://shop.test/same']}/delete", headers=ORIGIN
+    )
     with Session() as s:
-        assert [l.url for l in s.get(Product, pid).listings] == ["https://shop.test/same"]
+        assert [l.url for l in s.get(Product, pid).listings] == [
+            "https://shop.test/same"
+        ]
 
 
 def test_group_keeps_the_target_name_and_alerts(stash):
     ids = ids_by_name()
     with Session() as s:
-        s.get(Product, ids["same"]).target_price = D("25")
+        s.get(Product, ids["same"]).target_price = D(25)
         s.commit()
     assert "cheaper" in client.get(f"/p/{ids['same']}/group").text
-    r = client.post(f"/p/{ids['cheaper']}/group", data={"into": ids["same"]}, headers=ORIGIN, follow_redirects=False)
+    r = client.post(
+        f"/p/{ids['cheaper']}/group",
+        data={"into": ids["same"]},
+        headers=ORIGIN,
+        follow_redirects=False,
+    )
     assert r.headers["location"] == f"/p/{ids['same']}#shops"
     with Session() as s:
         p = s.get(Product, ids["same"])
-        assert (p.name, p.target_price, len(p.listings)) == ("same", D("25"), 2)
+        assert (p.name, p.target_price, len(p.listings)) == ("same", D(25), 2)
         assert s.get(Product, ids["cheaper"]) is None
-        assert p.best.last_price == D("30") and p.lowest_price == D("30")  # 30 € at "same" beats 40 € at "cheaper"
+        # 30 € at "same" beats 40 € at "cheaper"
+        assert p.best.last_price == D(30) and p.lowest_price == D(30)
     # the table shows one row with the best price; its change comes from the merged history
     _, rows = rows_by_title(stash - timedelta(hours=10))
-    assert "cheaper" not in rows and rows["same"].move is None  # 30 € was already the best before "cheaper" dropped to 40 €
+    # 30 € was already the best before "cheaper" dropped to 40 €
+    assert "cheaper" not in rows and rows["same"].move is None
 
 
 def test_chart_shows_every_shop_and_when_nobody_had_stock(stash):
     pid = ids_by_name()["restocked"]
     page = client.get(f"/p/{pid}").text
-    assert 'data-chart=' in page and "Shaded days: out of stock at every shop" in page
+    assert "data-chart=" in page and "Shaded days: out of stock at every shop" in page
     # a product that never ran out has no shaded days, so no key either
     assert "Shaded days" not in client.get(f"/p/{ids_by_name()['cheaper']}").text
     with Session() as s:
         p = s.get(Product, pid)
-        chart = main.chart_data(p, main.shop_lows(p, main.histories(s, pid)[pid]))
+        chart = ProductHistory(p, main.histories(s, pid)[pid], TZ).chart
     [series] = chart["series"]
-    assert series["label"] == "shop.test" and series["color"] == 1 and series["best"] is True
-    assert len(chart["days"]) >= 7 and all(d % 86400 == 43200 for d in chart["days"])  # whole days, at least a week
+    assert (
+        series["label"] == "shop.test"
+        and series["color"] == 1
+        and series["best"] is True
+    )
+    # whole days, at least a week
+    assert len(chart["days"]) >= 7 and all(d % 86400 == 43200 for d in chart["days"])
     # out of stock from 100 h ago until 1 h ago: the full days in between are gaps; today it's buyable again
     assert chart["gaps"] and chart["days"][-1] not in chart["gaps"]
-    assert series["values"][-1] == 20.0 and all(series["values"][chart["days"].index(g)] is None for g in chart["gaps"])
+    assert series["values"][-1] == 20.0 and all(
+        series["values"][chart["days"].index(g)] is None for g in chart["gaps"]
+    )
+
 
 def test_shop_trend_starts_at_the_shops_first_price():
+    from datetime import UTC
     from types import SimpleNamespace as NS
-    p = NS(listings=[NS(id=1, last_price=D("50"))])
-    seen_today = main.shop_trend(p, 1, [None] * 6 + [D("50")])
+
+    p = NS(listings=[NS(id=1, last_price=D(50))])
+    now = utcnow()
+    seen_today = ProductHistory(p, {1: [(now, D(50), True)]}, UTC).trends[1]
     assert seen_today["change"] is None  # nothing to compare with yet: "—", not "0,0 %"
-    assert seen_today["spark"] == ["0.0,10.0 80.0,10.0"]  # a flat line across the column, not a stub at its end
-    two_days = main.shop_trend(p, 1, [None] * 5 + [D("40"), D("50")])
-    assert two_days["change"] == 25 and two_days["spark"][0].startswith("0.0,19.0 40.0,19.0")
+    # a flat line across the column, not a stub at its end
+    assert seen_today["spark"] == ["0.0,10.0 80.0,10.0"]
+    # 50 € yesterday, 40 € today: the sparkline starts at yesterday, top of the column
+    p.listings[0].last_price = D(40)
+    two_days = ProductHistory(
+        p, {1: [(now - timedelta(days=1), D(50), True), (now, D(40), True)]}, UTC
+    ).trends[1]
+    assert two_days["change"] == -20 and two_days["spark"] == [
+        "0.0,1.0 40.0,1.0 40.0,19.0 80.0,19.0"
+    ]
 
 
 def test_price_verdict_good_filter_sorting_and_product_page(stash):
     with Session() as s:
-        l = Listing(url="https://shop.test/deal", domain="shop.test", title="deal", currency="EUR", last_checked_at=stash,
-                    last_price=D("35"), last_in_stock=True, lowest_price=D("35"), highest_price=D("60"))
+        l = Listing(
+            url="https://shop.test/deal",
+            domain="shop.test",
+            title="deal",
+            currency="EUR",
+            last_checked_at=stash,
+            last_price=D(35),
+            last_in_stock=True,
+            lowest_price=D(35),
+            highest_price=D(60),
+        )
         s.add(Product(name="deal", target_price=D("39.50"), listings=[l]))
         s.flush()
-        s.add_all([PricePoint(listing_id=l.id, at=stash - timedelta(days=40), price=D("60"), in_stock=True),
-                   PricePoint(listing_id=l.id, at=stash - timedelta(hours=1), price=D("35"), in_stock=True)])
+        s.add_all(
+            [
+                PricePoint(
+                    listing_id=l.id,
+                    at=stash - timedelta(days=40),
+                    price=D(60),
+                    in_stock=True,
+                ),
+                PricePoint(
+                    listing_id=l.id,
+                    at=stash - timedelta(hours=1),
+                    price=D(35),
+                    in_stock=True,
+                ),
+            ]
+        )
         s.commit()
     _, good = rows_by_title(None, "good")
     assert list(good) == ["deal"] and good["deal"].verdict.level == "record"
     _, rows = rows_by_title(None)
-    assert rows["cheaper"].verdict.level is None  # four days of history: too soon to compare
+    # four days of history: too soon to compare
+    assert rows["cheaper"].verdict.level is None
     page = client.get("/").text
-    assert "Lowest on record" in page and 'href="/?show=good"' in page and ">New<" in page
+    assert (
+        "Lowest on record" in page and 'href="/?show=good"' in page and ">New<" in page
+    )
 
     with Session() as s:
         by_price = [r.product.title for r in main.table(s, None, sort="price")["rows"]]
     assert by_price == ["pricier", "restocked", "same", "deal", "cheaper"]
     with Session() as s:
-        by_change = [r.product.title for r in main.table(s, None, sort="change")["rows"]]
-        by_compared = [r.product.title for r in main.table(s, None, sort="compared")["rows"]]
-    assert by_change[:3] == ["deal", "cheaper", "pricier"]  # -42 %, -20 %, +20 %; then no change or a restock
-    assert by_compared[0] == "deal"  # the only record low; products too new to compare come after
+        by_change = [
+            r.product.title for r in main.table(s, None, sort="change")["rows"]
+        ]
+        by_compared = [
+            r.product.title for r in main.table(s, None, sort="compared")["rows"]
+        ]
+    # -42 %, -20 %, +20 %; then no change or a restock
+    assert by_change[:3] == ["deal", "cheaper", "pricier"]
+    # the only record low; products too new to compare come after
+    assert by_compared[0] == "deal"
     sorted_page = client.get("/?sort=price&show=good").text
-    assert 'aria-sort="ascending"' in sorted_page and 'href="/?show=good"' in sorted_page  # the heading toggles back
+    # the heading toggles back
+    assert (
+        'aria-sort="ascending"' in sorted_page and 'href="/?show=good"' in sorted_page
+    )
 
     pid = ids_by_name()["deal"]
     page = client.get(f"/p/{pid}").text
-    assert "Buy at shop.test" in page and "The lowest price in the" in page and "below average" in page
-    assert "Reached at shop.test" in page and "\u221241,7\u00a0%" in page  # 60 € a month ago, 35 € now
+    assert (
+        "Buy at shop.test" in page
+        and "The lowest price in the" in page
+        and "below average" in page
+    )
+    # 60 € a month ago, 35 € now
+    assert "Reached at shop.test" in page and "\u221241,7\u00a0%" in page
     with Session() as s:
-        s.get(Product, pid).target_price = D("30")
+        s.get(Product, pid).target_price = D(30)
         s.commit()
     assert "5,00\u00a0€ to go" in client.get(f"/p/{pid}").text
 
 
 def test_password_guards_everything_but_public_files(monkeypatch):
     monkeypatch.setattr(main, "APP_PASSWORD", "s3cret")
-    basic = lambda pw: {"Authorization": "Basic " + base64.b64encode(f"me:{pw}".encode()).decode()}
+    basic = lambda pw: {
+        "Authorization": "Basic " + base64.b64encode(f"me:{pw}".encode()).decode()
+    }
     assert client.get("/").status_code == 401
     assert client.get("/", headers=basic("wrong")).status_code == 401
-    assert client.get("/", headers={"Authorization": "Bearer s3cret"}).status_code == 401
+    assert (
+        client.get("/", headers={"Authorization": "Bearer s3cret"}).status_code == 401
+    )
     assert client.get("/", headers=basic("s3cret")).status_code == 200
     assert client.get("/healthz").status_code == 200
     assert client.get("/manifest.webmanifest").status_code == 200

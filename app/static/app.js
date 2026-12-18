@@ -1,5 +1,5 @@
 // Price chart: per shop, each day's lowest price you could buy at (a gap: out of stock all day), the days no shop
-// sold it shaded, the lowest price marked, a tooltip, and time range buttons. Data: data-chart (chart_data()).
+// sold it shaded, the lowest price marked, a tooltip, and time range buttons. Data: data-chart (ProductHistory.chart in history.py).
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const euro = new Intl.NumberFormat("es-ES", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
