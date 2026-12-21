@@ -1,28 +1,126 @@
 {% extends "base.html" %}
-{% block title %}Group {{ p.title or p.listings[0].domain }} – Penny Raccoon{% endblock %}
+{% import "_alerts.html" as rules with context %}
+{% set n = g.products|length %}
+{% set missing = g.products|selectattr("offer.price", "none")|list %}
+{% block title %}{{ g.name }} – Penny Raccoon{% endblock %}
+
 {% block main %}
-<a class="back" href="/p/{{ p.id }}">Back to {{ p.title or p.listings[0].domain }}</a>
-<div class="narrow">
-  <h1>Group with another product</h1>
-  <p class="lead">Pick the product that's the same thing sold somewhere else. {{ p.title or "This product" }}'s shops and price
-    history move into the one you pick, which keeps its name and alerts. This product's own alert settings are dropped.</p>
-  {% if others %}
-  <form method="post" action="/p/{{ p.id }}/group" class="group-form">
-    <fieldset>
-      <legend class="visually-hidden">Group {{ p.title or "this product" }} with</legend>
-      {% for o in others %}{% set ob = o.best %}
-      <label class="group-option">
-        <input type="radio" name="into" value="{{ o.id }}" required>
-        {% if o.image_url %}<img class="thumb" src="/p/{{ o.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
-        <span><strong>{{ o.title or o.listings[0].url }}</strong>
-          <span class="meta">{{ o.listings|map(attribute="domain")|join(", ") }}{% if ob %}<span>{{ ob.last_price|money(ob.currency) }}</span>{% endif %}</span></span>
-      </label>
-      {% endfor %}
-    </fieldset>
-    <div class="actions"><button>Group</button> <a class="btn-link" href="/p/{{ p.id }}">Cancel</a></div>
-  </form>
-  {% else %}
-  <p class="empty-note">There's no other product to group with yet. To compare shops, add the other shop's link on the product page instead.</p>
+<a class="back" href="/groups">Back to your groups</a>
+
+<article class="product">
+  <div class="product-main">
+  <div>
+    <h1>{{ g.name }}</h1>
+    <p class="meta"><span>{{ n }} product{{ "s" if n != 1 }}</span><span>Created {{ (g.created_at|local).strftime("%-d %b") }}</span></p>
+  </div>
+
+  {% if n %}
+  <section class="decision" aria-labelledby="total-now">
+    <div class="decision-main">
+      <p class="label">Total</p>
+      <p class="price" id="total-now">{{ total.price|money(cur) }}</p>
+      {% if missing %}
+      <p class="vs-avg">No total until every product has a price. Waiting for:
+        {% for p in missing %}<strong>{{ p.title or p.listings[0].domain }}</strong> ({{ "out of stock" if p.offer.in_stock is false else "no price yet" }}){{ ", " if not loop.last }}{% endfor %}</p>
+      {% endif %}
+    </div>
+    <div class="decision-side">
+      <a class="target{{ ' is-reached' if total.price is not none and g.target_price is not none and total.price <= g.target_price }}" href="#alerts">
+        {% if g.target_price is not none %}
+          <span class="label">Your target</span>
+          <strong>≤ {{ g.target_price|money(cur) }}</strong>
+          <span>{% if total.price is none %}Waiting for every price{% elif total.price <= g.target_price %}Reached{% else %}{{ (total.price - g.target_price)|money(cur) }} to go{% endif %}</span>
+        {% elif g.drop_pct and total.price is not none %}
+          <span class="label">Your alert</span>
+          <strong>A drop of {{ g.drop_pct }}&nbsp;%</strong>
+          <span>to {{ (total.price * (100 - g.drop_pct) / 100)|money(cur) }} or less</span>
+        {% else %}
+          <span class="label">No target yet</span>
+          <strong>Set a target for the total</strong>
+          <span>Raccoon tells you when it's reached</span>
+        {% endif %}
+      </a>
+    </div>
+  </section>
   {% endif %}
-</div>
+
+  <section class="shops" id="items" aria-labelledby="items-title">
+    <h2 id="items-title">Products <span class="count">{{ n }}</span></h2>
+    {% if n %}
+    <table class="where">
+      <thead>
+        <tr>
+          <th scope="col">Product</th>
+          <th scope="col" class="num">Price</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for p in g.products %}{% set best = p.best %}
+        <tr>
+          <td class="w-shop"><div class="item">
+            {% if p.image_url %}<img class="thumb" src="/p/{{ p.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
+            <div>
+              <a class="name" href="/p/{{ p.id }}">{{ p.title or p.listings[0].domain }}</a>
+              <span class="meta">
+                {% if p.offer.price is not none %}<span>Cheapest at {{ best.domain }}</span>
+                {% elif p.offer.in_stock is false %}<span>Out of stock</span>
+                {% else %}<span>No price yet</span>{% endif %}
+              </span>
+            </div>
+          </div></td>
+          <td class="w-price num">{{ p.offer.price|money(best.currency if best else none) }}</td>
+          <td class="w-actions">
+            <form method="post" action="/g/{{ g.id }}/items/{{ p.id }}/delete">
+              <button class="btn-small">Remove<span class="visually-hidden"> {{ p.title or p.listings[0].domain }}</span></button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty-note">No products in this group yet. Add the first one below.</p>
+    {% endif %}
+
+    <form class="add-shop" method="post" action="/g/{{ g.id }}/items">
+      <label for="item-url"><strong>Add a product</strong> <span class="hint">Paste its link. Raccoon starts tracking it if it isn't already.</span></label>
+      <div class="inline">
+        <input id="item-url" name="urls" type="text" inputmode="url" autocomplete="off" required placeholder="Paste a product link"
+               value="{{ item_entered }}"{% if item_error %} aria-invalid="true" aria-describedby="item-error" autofocus{% endif %}>
+        <button><span class="idle">Add</span><span class="busy">Adding…</span></button>
+      </div>
+      {% if item_error %}<p class="error" id="item-error" role="alert">{{ item_error }}</p>{% endif %}
+    </form>
+    {% if others %}
+    <form class="add-shop" method="post" action="/g/{{ g.id }}/items">
+      <label for="item-pick"><strong>Or add one you already track</strong></label>
+      <div class="inline">
+        <select id="item-pick" name="product" required>
+          <option value="">Choose a product…</option>
+          {% for o in others %}<option value="{{ o.id }}">{{ o.title or o.listings[0].domain }}</option>{% endfor %}
+        </select>
+        <button>Add</button>
+      </div>
+    </form>
+    {% endif %}
+  </section>
+  </div>
+
+  <div class="product-side">
+  <form class="rules" id="alerts" method="post" action="/g/{{ g.id }}/rules">
+    <h2>Alerts and settings</h2>
+    <p class="hint">Alerts look at the total of all its products, once every one of them has a price.
+      Alerts go to the addresses in <a href="/settings" data-open-settings hx-boost="false">Settings</a>.</p>
+    {% if error %}<p class="error" id="rules-error" role="alert">{{ error }}</p>{% elif request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
+    {{ rules.fields(g, cur, total.price) }}
+    <label class="field" for="name">Name
+      <input id="name" name="name" required value="{{ rules.val('name', g.name) }}"></label>
+    <div class="actions"><button>Save</button></div>
+  </form>
+  <form method="post" action="/g/{{ g.id }}/delete" hx-confirm="Delete this group? Its products stay in Products.">
+    <button class="btn-small danger">Delete group</button>
+  </form>
+  </div>
+</article>
 {% endblock %}

@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app import alerts, checker
-from app.db import Domain, Listing, PricePoint, Product, Session
+from app.db import Domain, Group, Listing, PricePoint, Product, Session
 from app.fetch import FetchError, Page
 from tests.conftest import fixture_html
 
@@ -50,6 +50,7 @@ def net(monkeypatch):
 def product():
     with Session() as s:
         s.execute(delete(Product))
+        s.execute(delete(Group))
         s.execute(delete(Domain))
         p = Product(
             target_price=Decimal(50),
@@ -237,3 +238,44 @@ def test_migrate_keeps_the_app_log_level():
     before = root.level
     migrate()
     assert root.level == before
+
+
+async def test_groups_alert_on_the_total_once_every_product_has_a_price(net, product):
+    with Session() as s:
+        cpu = s.get(Product, product)
+        # only the group alerts here
+        cpu.target_price, cpu.notify_stock, cpu.notify_atl = None, False, False
+        case = Product(
+            name="Case",
+            notify_stock=False,
+            notify_atl=False,
+            listings=[Listing(url="https://shop.test/case", domain="shop.test")],
+        )
+        s.add(Group(name="PC", target_price=Decimal(100), products=[cpu, case]))
+        s.commit()
+        case_id = case.id
+    net["https://shop.test/thing"] = [jsonld_page("60"), jsonld_page("45")]
+    net["https://shop.test/case"] = [
+        jsonld_page("50"),
+        jsonld_page(None, "OutOfStock"),
+        jsonld_page("50"),
+    ]
+    # 60 + no price yet: no total, so no alert; then 60 + 50 = 110, above the 100 target
+    await checker.check_product(product)
+    await checker.check_product(case_id)
+    assert net["sent"] == []
+    # 45 + 50 = 95
+    await checker.check_product(product)
+    [msg] = net["sent"]
+    assert (
+        "at or below your target of 100,00" in msg
+        and "Lowest price seen so far: 95,00" in msg
+    )
+    assert "Case: 50,00\u00a0€ at shop.test" in msg
+    # the case sells out: no total (no alert); back at 50: the same total, so no "new lowest"
+    await checker.check_product(case_id)
+    await checker.check_product(case_id)
+    assert len(net["sent"]) == 2
+    assert "Back in stock" in net["sent"][1] and "Lowest" not in net["sent"][1]
+    with Session() as s:
+        assert s.scalar(select(Group)).lowest_total == Decimal(95)

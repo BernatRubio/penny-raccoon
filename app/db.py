@@ -5,11 +5,13 @@ from pathlib import Path
 
 from sqlalchemy import (
     Boolean,
+    Column,
     DateTime,
     ForeignKey,
     Integer,
     Numeric,
     String,
+    Table,
     Text,
     create_engine,
     event,
@@ -114,6 +116,63 @@ class Product(Base):
     @property
     def failing(self) -> list["Listing"]:
         return [l for l in self.listings if l.consecutive_failures]
+
+    groups: Mapped[list["Group"]] = relationship(
+        secondary="group_items", back_populates="products", passive_deletes=True
+    )
+
+
+group_items = Table(
+    "group_items",
+    Base.metadata,
+    Column(
+        "group_id",
+        ForeignKey("product_groups.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "product_id",
+        ForeignKey("products.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    ),
+)
+
+
+class Group(Base):
+    """Products you'll buy together (a PC's parts). Alerts use their total, with the same rules as a product."""
+
+    __tablename__ = "product_groups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    target_price: Mapped[Decimal | None] = mapped_column(Money)
+    drop_pct: Mapped[int | None] = mapped_column(Integer)
+    notify_stock: Mapped[bool] = mapped_column(Boolean, default=True)
+    notify_atl: Mapped[bool] = mapped_column(Boolean, default=True)
+    # the lowest total seen with the current items; reset whenever they change
+    lowest_total: Mapped[Decimal | None] = mapped_column(Money)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    products: Mapped[list[Product]] = relationship(
+        secondary=group_items,
+        back_populates="groups",
+        passive_deletes=True,
+        order_by=Product.created_at,
+    )
+
+    @property
+    def offer(self) -> Best:
+        """Every item at its best offer. No total until all of them can be bought: a partial sum would look cheap."""
+        offers = [p.offer for p in self.products]
+        if offers and all(o.price is not None for o in offers):
+            return Best(sum((o.price for o in offers), Decimal(0)), True)
+        return Best(None, False if any(o.in_stock is False for o in offers) else None)
+
+    @property
+    def currency(self) -> str | None:
+        # shortcut: assumes every item is in one currency; total per currency if shops in other currencies show up.
+        return next((p.best.currency for p in self.products if p.best), None)
 
 
 class Listing(Base):

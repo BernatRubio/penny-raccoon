@@ -90,7 +90,7 @@ code { font-size: 0.92em; background: var(--hover); padding: 0.1em 0.35em; borde
 
 /* --- buttons and fields ------------------------------------------------------------ */
 
-input:not([type="checkbox"]) {
+input:not([type="checkbox"]), select {
   font: inherit;
   color: var(--ink);
   background: var(--surface);
@@ -99,8 +99,9 @@ input:not([type="checkbox"]) {
   padding: 0.55rem 0.75rem;
   width: 100%;
   min-height: 2.6rem;
+  min-width: 0; /* a long product name in a <select> mustn't widen the page */
 }
-input:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px var(--ink); }
+input:focus, select:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px var(--ink); }
 input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
 input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; flex: none; }
 
@@ -220,6 +221,10 @@ main { max-width: 80rem; margin-inline: auto; padding: 1.5rem 1.25rem 4rem; }
 .c-img { width: 3.5rem; padding-right: 0 !important; }
 .thumb { width: 2.75rem; height: 2.75rem; border-radius: 0.4rem; object-fit: contain; background: #fff; }
 .thumb--empty { display: block; background: var(--hover); }
+/* a group: its first four pictures, 2×2 (one picture fills the square) */
+.thumb--grid { display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 1px; padding: 0.15rem; overflow: hidden; }
+.thumb--grid img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.thumb--grid img:only-child { grid-column: 1 / -1; }
 .name { font-weight: 600; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .name:hover { text-decoration: underline; }
 .meta { display: flex; flex-wrap: wrap; gap: 0 0.9rem; color: var(--muted); font-size: 0.85rem; margin-top: 0.1rem; }
@@ -386,6 +391,7 @@ main { max-width: 80rem; margin-inline: auto; padding: 1.5rem 1.25rem 4rem; }
 .shop-dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; margin-right: 0.45rem; vertical-align: 0; background: var(--c); }
 .shop .tag { margin-left: 0.4rem; vertical-align: 0.1em; }
 .w-price { font-weight: 650; font-size: 1.05rem; }
+.item { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: 0.75rem; align-items: center; } /* a group's product: picture, name */
 .w-trend { width: 1%; }
 .spark { display: block; overflow: visible; }
 .spark polyline { fill: none; stroke: var(--c); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
@@ -412,15 +418,15 @@ a.btn-small.is-primary:hover { background: color-mix(in srgb, var(--ink) 85%, va
 .add-shop { display: grid; gap: 0.45rem; }
 .add-shop label .hint { display: block; font-weight: 400; }
 
-/* group page */
-.group-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
-.group-option {
+/* merge page */
+.merge-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.merge-option {
   display: grid; grid-template-columns: auto 2.75rem minmax(0, 1fr); gap: 0.75rem; align-items: center;
   padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--surface); cursor: pointer;
 }
-.group-option:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
-.group-option input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; }
-.group-form .actions { margin-top: 1rem; align-items: center; }
+.merge-option:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.merge-option input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; }
+.merge-form .actions { margin-top: 1rem; align-items: center; }
 .btn-link { color: var(--muted); }
 .narrow { max-width: 44rem; display: grid; gap: 1.25rem; }
 .lead { color: var(--muted); }

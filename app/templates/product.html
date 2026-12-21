@@ -1,16 +1,12 @@
 {% extends "base.html" %}
 {% import "_verdict.html" as verdicts %}
+{% import "_alerts.html" as rules with context %}
 {% set first = p.listings[0] %}
 {% set cur = best.currency if best else first.currency %}
 {% set reading = p.listings|selectattr("last_checked_at", "none")|list %}
 {% set checked = p.listings|map(attribute="last_checked_at")|reject("none")|list %}
 {% set v = verdict %}
 {% block title %}{{ p.title or first.domain }} – Penny Raccoon{% endblock %}
-
-{# After a failed save, show what was typed (`entered`) and mark the field that was wrong. #}
-{% macro val(name, saved) %}{{ entered[name] if name in entered else saved }}{% endmacro %}
-{% macro bad(name) %}{% if error and error.field == name %} aria-invalid="true" aria-describedby="rules-error" autofocus{% endif %}{% endmacro %}
-{% macro ticked(name, saved) %}{{ "checked" if (entered[name] if name in entered else saved) }}{% endmacro %}
 
 {% block main %}
 <a class="back" href="/">Back to your products</a>
@@ -131,7 +127,7 @@
         <button><span class="idle">Add shop</span><span class="busy">Adding…</span></button>
       </div>
       {% if shop_error %}<p class="error" id="shop-error" role="alert">{{ shop_error }}</p>{% endif %}
-      <p class="hint">Already tracking it as a separate product? <a href="/p/{{ p.id }}/group">Group them</a>.</p>
+      <p class="hint">Already tracking it as a separate product? <a href="/p/{{ p.id }}/merge">Merge them</a>.</p>
     </form>
   </section>
   </div>
@@ -143,19 +139,11 @@
       {%- if p.listings|length > 1 %}Alerts look at the best price across all {{ p.listings|length }} shops. {% endif -%}
       Alerts go to the addresses in <a href="/settings" data-open-settings hx-boost="false">Settings</a>.</p>
     {% if error %}<p class="error" id="rules-error" role="alert">{{ error }}</p>{% elif request.query_params.get("saved") %}<p class="flash" role="status">Saved.</p>{% endif %}
-    <label class="sentence" for="target">Tell me when it's at or below
-      <span class="unit"><input id="target" name="target_price" inputmode="decimal" autocomplete="off" value="{{ val('target_price', p.target_price|amount(cur)) }}"{{ bad('target_price') }}> {{ cur|symbol }}</span></label>
-    <label class="sentence" for="drop">Tell me when it drops by
-      <span class="unit"><input id="drop" name="drop_pct" inputmode="numeric" autocomplete="off" value="{{ val('drop_pct', p.drop_pct or '') }}"{{ bad('drop_pct') }}> %
-      {%- if best %}
-        <output class="drop-to" for="drop" aria-live="polite" data-price="{{ best.last_price }}" data-currency="{{ cur or '' }}"></output>
-      {%- endif %}</span> or more in one go</label>
-    <label class="check"><input type="checkbox" name="notify_stock" value="true" {{ ticked('notify_stock', p.notify_stock) }}> Tell me when it's back in stock</label>
-    <label class="check"><input type="checkbox" name="notify_atl" value="true" {{ ticked('notify_atl', p.notify_atl) }}> Tell me about every new lowest price</label>
+    {{ rules.fields(p, cur, best.last_price if best else none) }}
     <label class="sentence" for="interval">Check every
-      <span class="unit"><input id="interval" name="interval_min" inputmode="numeric" autocomplete="off" placeholder="360" value="{{ val('interval_min', p.interval_min or '') }}"{{ bad('interval_min') }}> minutes</span></label>
+      <span class="unit"><input id="interval" name="interval_min" inputmode="numeric" autocomplete="off" placeholder="360" value="{{ rules.val('interval_min', p.interval_min or '') }}"{{ rules.bad('interval_min') }}> minutes</span></label>
     <label class="field" for="title">Name
-      <input id="title" name="title" value="{{ val('title', p.title or '') }}"></label>
+      <input id="title" name="title" value="{{ rules.val('title', p.title or '') }}"></label>
     <div class="actions"><button>Save</button></div>
   </form>
   </div>

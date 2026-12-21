@@ -92,7 +92,7 @@
           <div class="menu-list">
             <a href="{{ (best or p.listings[0]).url }}" target="_blank" rel="noreferrer noopener">Open {{ "cheapest shop" if p.listings|length > 1 else "in shop" }}</a>
             <a href="/p/{{ p.id }}#shops">Add another shop</a>
-            <a href="/p/{{ p.id }}/group">Group with another product…</a>
+            <a href="/p/{{ p.id }}/merge">Merge with another product…</a>
             <form method="post" action="/p/{{ p.id }}/toggle">
               <input type="hidden" name="next" value="/{{ '?' ~ request.url.query if request.url.query }}">
               <button>{{ "Pause checks" if p.enabled else "Resume checks" }}</button>
