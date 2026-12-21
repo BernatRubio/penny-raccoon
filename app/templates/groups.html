@@ -25,9 +25,12 @@
   <tbody>
   {% for g in groups %}{% set total = g.offer %}{% set cur = g.currency %}
     {% set missing = g.products|selectattr("offer.price", "none")|list %}
-    {% set first = g.products|selectattr("image_url")|first %}
+    {% set pics = g.products|selectattr("image_url")|list %}
     <tr>
-      <td class="c-img">{% if first %}<img class="thumb" src="/p/{{ first.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}</td>
+      <td class="c-img">
+        {%- if pics %}<span class="thumb thumb--grid">{% for p in pics[:4] %}<img src="/p/{{ p.id }}/image" alt="" loading="lazy">{% endfor %}</span>
+        {%- else %}<span class="thumb thumb--empty"></span>{% endif -%}
+      </td>
       <td class="c-name">
         <a class="name" href="/g/{{ g.id }}">{{ g.name }}</a>
         <span class="meta">
@@ -54,7 +57,7 @@
   <div>
     <h2>No groups yet</h2>
     <p>Building a PC? Make a group called <strong>PC</strong>, add each part, and set a target for the total. Raccoon tells you when the whole build gets cheap enough.</p>
-    <p class="hint">A product can be in more than one group, and it stays in Your products too.</p>
+    <p class="hint">A product can be in more than one group, and it stays in Products too.</p>
   </div>
 </div>
 {% endif %}
