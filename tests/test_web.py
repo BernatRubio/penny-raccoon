@@ -515,3 +515,30 @@ def test_password_guards_everything_but_public_files(monkeypatch):
     assert client.get("/", headers=basic("s3cret")).status_code == 200
     assert client.get("/healthz").status_code == 200
     assert client.get("/manifest.webmanifest").status_code == 200
+
+
+def test_product_image_is_served_from_our_origin(stash, monkeypatch):
+    async def ok(url):
+        assert url == "https://shop.test/a.jpg"
+        return b"jpeg", "image/jpeg"
+
+    async def fail(url):
+        raise main.FetchError("The shop sent no image (HTTP 200, text/html)")
+
+    with Session() as s:
+        with_img, without = s.query(Listing).limit(2).all()
+        with_img.image_url = "https://shop.test/a.jpg"
+        pid, bare = with_img.product_id, without.product_id
+        s.commit()
+    monkeypatch.setattr(main, "fetch_image", ok)
+    r = client.get(f"/p/{pid}/image")
+    assert (r.status_code, r.content, r.headers["content-type"]) == (
+        200,
+        b"jpeg",
+        "image/jpeg",
+    )
+    assert "max-age" in r.headers["cache-control"]
+    assert f'src="/p/{pid}/image"' in client.get("/").text
+    assert client.get(f"/p/{bare}/image").status_code == 404
+    monkeypatch.setattr(main, "fetch_image", fail)
+    assert client.get(f"/p/{pid}/image").status_code == 502

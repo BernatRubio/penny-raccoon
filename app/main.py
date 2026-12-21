@@ -21,7 +21,7 @@ from sqlalchemy.orm import selectinload
 from app import alerts, checker
 from app.db import Listing, NotifyTarget, PricePoint, Product, Session, migrate, utcnow
 from app.extract import parse_price
-from app.fetch import final_url
+from app.fetch import FetchError, fetch_image, final_url
 from app.format import JINJA_FILTERS, TZ
 from app.history import Move, ProductHistory, Verdict
 from app.stores import clean_url, host_of, match_store
@@ -348,6 +348,28 @@ def _get(s, pid: int) -> Product:
 @app.get("/p/{pid}", response_class=HTMLResponse)
 def product_page(request: Request, pid: int):
     return _render_product(request, pid)
+
+
+@app.get("/p/{pid}/image")
+async def product_image(pid: int):
+    with Session() as s:
+        url = _get(s, pid).image_url
+    if not url:
+        raise HTTPException(404, "This product has no image")
+    try:
+        body, ctype = await fetch_image(url)
+    except FetchError as e:
+        raise HTTPException(502, str(e)) from e
+    # shortcut: no server-side cache, the browser's day-long cache is enough for one user; add a disk cache if shops start rate-limiting images.
+    return Response(
+        body,
+        media_type=ctype,
+        # sandbox: an SVG opened directly can't run scripts on our origin
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "Content-Security-Policy": "sandbox",
+        },
+    )
 
 
 class Invalid(ValueError):

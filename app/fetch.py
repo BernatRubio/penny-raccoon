@@ -54,6 +54,27 @@ async def fetch_http(url: str) -> Page:
     return Page(r.text, r.status_code, "http")
 
 
+async def fetch_image(url: str) -> tuple[bytes, str]:
+    """A product image and its content type. Fetched here, not by the browser: some shops (coolmod)
+    set a cookie on a redirect first, and phones block that cookie on a cross-site <img>."""
+    try:
+        async with AsyncSession(impersonate="chrome", timeout=15) as s:
+            r = await s.get(
+                url,
+                headers={"Accept": "image/avif,image/webp,image/*,*/*;q=0.8"},
+                allow_redirects=True,
+            )
+    except Exception as e:
+        raise FetchError(f"Couldn't reach the shop: {e}") from e
+    ctype = r.headers.get("content-type", "")
+    # never serve a shop's HTML (or anything else) from our own origin
+    if r.status_code != 200 or not ctype.startswith("image/"):
+        raise FetchError(
+            f"The shop sent no image (HTTP {r.status_code}, {ctype or 'no type'})"
+        )
+    return r.content, ctype
+
+
 async def final_url(url: str) -> str:
     """Where a short link (amzn.eu/d/…) leads, read from the redirects without downloading the page; `url` if unreachable."""
     try:

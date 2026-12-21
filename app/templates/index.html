@@ -56,7 +56,7 @@
   {% for r in rows %}{% set p = r.product %}{% set best = p.best %}{% set cur = best.currency if best else p.listings[0].currency %}
     {% set checked = p.listings|map(attribute="last_checked_at")|reject("none")|list %}
     <tr class="{{ 'is-new' if r.is_new }}{{ ' is-problem' if p.failing }}{{ ' is-paused' if not p.enabled }}">
-      <td class="c-img">{% if p.image_url %}<img class="thumb" src="{{ p.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}</td>
+      <td class="c-img">{% if p.image_url %}<img class="thumb" src="/p/{{ p.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}</td>
       <td class="c-name">
         <a class="name" href="/p/{{ p.id }}">{{ p.title or p.listings[0].url.split("://")[-1] }}</a>
         <span class="meta">
