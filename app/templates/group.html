@@ -13,7 +13,7 @@
       {% for o in others %}{% set ob = o.best %}
       <label class="group-option">
         <input type="radio" name="into" value="{{ o.id }}" required>
-        {% if o.image_url %}<img class="thumb" src="{{ o.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
+        {% if o.image_url %}<img class="thumb" src="/p/{{ o.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
         <span><strong>{{ o.title or o.listings[0].url }}</strong>
           <span class="meta">{{ o.listings|map(attribute="domain")|join(", ") }}{% if ob %}<span>{{ ob.last_price|money(ob.currency) }}</span>{% endif %}</span></span>
       </label>

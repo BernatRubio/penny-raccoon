@@ -20,7 +20,7 @@
   {%- if reading and not shop_error %} hx-get="/p/{{ p.id }}" hx-trigger="every 3s" hx-select="main" hx-target="main" hx-swap="outerHTML"{% endif %}>
   <div class="product-main">
   <div class="product-head">
-    {% if p.image_url %}<img class="thumb" src="{{ p.image_url }}" alt="" referrerpolicy="no-referrer">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
+    {% if p.image_url %}<img class="thumb" src="/p/{{ p.id }}/image" alt="">{% else %}<span class="thumb thumb--empty"></span>{% endif %}
     <div>
       <h1>{{ p.title or ("A product on " ~ first.domain if first.last_checked_at else "Reading this product…") }}</h1>
       <p class="meta">
