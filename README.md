@@ -70,7 +70,7 @@ One container, about 100 MB of memory, your data in a single SQLite file. Works 
 <table>
     <tr>
         <td width="50%" align="center" valign="top"><img src="docs/screenshots/alerts.png" width="400" alt="Alert settings: target price, drop percentage, back in stock, new lowest price, check interval"></td>
-        <td width="50%" valign="top"><b>Alerts that mean something</b><ul><li>When the price is at or below your target</li><li>When it drops at least X % in one go, with the resulting price shown as you type</li><li>When it's back in stock, and at every new lowest price</li><li>Alerts use the best price across all shops and say where it is</li><li>They fire when something changes, not on every check</li></ul></td>
+        <td width="50%" valign="top"><b>Alerts that mean something</b><ul><li>When the price is at or below your target</li><li>When it drops at least X % in one go, with the resulting price shown as you type</li><li>When it's back in stock, and at every new lowest price</li><li>Alerts use the best price across all shops and say where it is</li><li>They fire when something changes, not on every check</li><li>Groups get the same alerts on their total: put a PC's parts in one group and hear when the whole build is cheap enough</li></ul></td>
     </tr>
     <tr>
         <td width="50%" align="center" valign="top"><img src="docs/screenshots/settings.png" width="320" alt="Settings panel with an ntfy address, a test button, and a field to add another address"></td>

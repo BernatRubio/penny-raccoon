@@ -1,0 +1,18 @@
+{#- The alert rules a product and a group share. Import "with context": after a failed save, `entered` holds what
+    was typed and `error` names the wrong field. -#}
+{% macro val(name, saved) %}{{ entered[name] if name in entered else saved }}{% endmacro %}
+{% macro bad(name) %}{% if error and error.field == name %} aria-invalid="true" aria-describedby="rules-error" autofocus{% endif %}{% endmacro %}
+{% macro ticked(name, saved) %}{{ "checked" if (entered[name] if name in entered else saved) }}{% endmacro %}
+
+{#- `o`: the product or group; `price`: its price now (None: unknown), for the "drops to" hint. #}
+{% macro fields(o, cur, price) %}
+    <label class="sentence" for="target">Tell me when it's at or below
+      <span class="unit"><input id="target" name="target_price" inputmode="decimal" autocomplete="off" value="{{ val('target_price', o.target_price|amount(cur)) }}"{{ bad('target_price') }}> {{ cur|symbol }}</span></label>
+    <label class="sentence" for="drop">Tell me when it drops by
+      <span class="unit"><input id="drop" name="drop_pct" inputmode="numeric" autocomplete="off" value="{{ val('drop_pct', o.drop_pct or '') }}"{{ bad('drop_pct') }}> %
+      {%- if price is not none %}
+        <output class="drop-to" for="drop" aria-live="polite" data-price="{{ price }}" data-currency="{{ cur or '' }}"></output>
+      {%- endif %}</span> or more in one go</label>
+    <label class="check"><input type="checkbox" name="notify_stock" value="true" {{ ticked('notify_stock', o.notify_stock) }}> Tell me when it's back in stock</label>
+    <label class="check"><input type="checkbox" name="notify_atl" value="true" {{ ticked('notify_atl', o.notify_atl) }}> Tell me about every new lowest price</label>
+{% endmacro %}

@@ -19,7 +19,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from app import alerts, checker
-from app.db import Listing, NotifyTarget, PricePoint, Product, Session, migrate, utcnow
+from app.db import (
+    Group,
+    Listing,
+    NotifyTarget,
+    PricePoint,
+    Product,
+    Session,
+    migrate,
+    utcnow,
+)
 from app.extract import parse_price
 from app.fetch import FetchError, fetch_image, final_url
 from app.format import JINJA_FILTERS, TZ
@@ -492,6 +501,10 @@ def merge(pid: int, into: int = Form(...)):
             return RedirectResponse(f"/p/{pid}", status_code=303)
         for listing in list(p.listings):
             listing.product_id = target.id
+        for g in p.groups:  # the groups it was in now hold the merged product
+            g.lowest_total = None
+            if target not in g.products:
+                g.products.append(target)
         s.flush()
         s.expire(p, ["listings"])
         s.delete(p)
@@ -530,6 +543,19 @@ def _int(v: str, lo: int, hi: int, field: str, message: str) -> int | None:
     return int(text)
 
 
+def _set_alerts(o, target_price, drop_pct, notify_stock, notify_atl) -> None:
+    """Validate and set the alert rules a product and a group share; raises Invalid."""
+    o.target_price = _money(target_price, "target_price")
+    o.drop_pct = _int(
+        drop_pct,
+        1,
+        99,
+        "drop_pct",
+        "“{}” can't be used: the drop must be a whole percentage from 1 to 99, like 5.",
+    )
+    o.notify_stock, o.notify_atl = notify_stock, notify_atl
+
+
 @app.post("/p/{pid}/rules")
 def save_rules(
     request: Request,
@@ -544,14 +570,7 @@ def save_rules(
     with Session() as s:
         p = _get(s, pid)
         try:
-            p.target_price = _money(target_price, "target_price")
-            p.drop_pct = _int(
-                drop_pct,
-                1,
-                99,
-                "drop_pct",
-                "“{}” can't be used: the drop must be a whole percentage from 1 to 99, like 5.",
-            )
+            _set_alerts(p, target_price, drop_pct, notify_stock, notify_atl)
             p.interval_min = _int(
                 interval_min,
                 15,
@@ -576,7 +595,6 @@ def save_rules(
                 f"/p/{pid}",
             )
         p.name = title.strip() or p.name
-        p.notify_stock, p.notify_atl = notify_stock, notify_atl
         s.commit()
     return RedirectResponse(f"/p/{pid}?saved=1", status_code=303)
 
@@ -584,9 +602,161 @@ def save_rules(
 @app.post("/p/{pid}/delete")
 def delete(pid: int):
     with Session() as s:
-        s.delete(_get(s, pid))
+        p = _get(s, pid)
+        for g in p.groups:  # a smaller total isn't a new lowest price
+            g.lowest_total = None
+        s.delete(p)
         s.commit()
     return RedirectResponse("/", status_code=303)
+
+
+# --- groups ------------------------------------------------------------------------
+# Products bought together (a PC's parts), with the product's alert rules applied to their total.
+
+
+def _get_group(s, gid: int) -> Group:
+    g = s.get(
+        Group,
+        gid,
+        options=[selectinload(Group.products).selectinload(Product.listings)],
+    )
+    if g is None:
+        raise HTTPException(404, "That group isn't in your list any more")
+    return g
+
+
+@app.get("/groups", response_class=HTMLResponse)
+def groups_page(request: Request):
+    with Session() as s:
+        groups = s.scalars(
+            select(Group)
+            .options(selectinload(Group.products).selectinload(Product.listings))
+            .order_by(Group.created_at.desc())
+        ).all()
+    return templates.TemplateResponse(request, "groups.html", {"groups": groups})
+
+
+@app.post("/groups")
+def create_group(name: str = Form("")):
+    with Session() as s:
+        g = Group(name=name.strip() or "New group")
+        s.add(g)
+        s.commit()
+    return RedirectResponse(f"/g/{g.id}", status_code=303)
+
+
+@app.get("/g/{gid}", response_class=HTMLResponse)
+def group_page(request: Request, gid: int):
+    return _render_group(request, gid)
+
+
+def _render_group(
+    request: Request,
+    gid: int,
+    error: Invalid | None = None,
+    entered: dict | None = None,
+    item_error: str | None = None,
+    item_entered: str = "",
+    status_code: int = 200,
+):
+    with Session() as s:
+        g = _get_group(s, gid)
+        others = s.scalars(
+            select(Product)
+            .options(selectinload(Product.listings))
+            .where(Product.id.not_in([p.id for p in g.products]))
+            .order_by(Product.created_at.desc())
+        ).all()
+        context = {
+            "g": g,
+            "total": g.offer,
+            "cur": g.currency,
+            "others": others,
+            "error": error,
+            "entered": entered or {},
+            "item_error": item_error,
+            "item_entered": item_entered,
+        }
+    return templates.TemplateResponse(
+        request, "group.html", context, status_code=status_code
+    )
+
+
+@app.post("/g/{gid}/items")
+async def add_items(
+    request: Request, gid: int, product: str = Form(""), urls: str = Form("")
+):
+    """Add a product you track (`product`), or the products behind pasted links (`urls`, tracked if new)."""
+    with Session() as s:
+        _get_group(s, gid)
+    ids, errors = await add_urls(urls) if urls.strip() else ([], [])
+    if product.isdecimal():
+        ids.append(int(product))
+    with Session() as s:
+        g = _get_group(s, gid)
+        for p in s.scalars(select(Product).where(Product.id.in_(ids))):
+            if p not in g.products:
+                g.products.append(p)
+                g.lowest_total = None  # a bigger total isn't a price rise
+        s.commit()
+    if errors:
+        page = _render_group(
+            request, gid, item_error=errors[0], item_entered=urls, status_code=400
+        )
+        return _invalid_page(page, f"/g/{gid}")
+    return RedirectResponse(f"/g/{gid}", status_code=303)
+
+
+@app.post("/g/{gid}/items/{pid}/delete")
+def remove_item(gid: int, pid: int):
+    with Session() as s:
+        g = _get_group(s, gid)
+        if p := next((p for p in g.products if p.id == pid), None):
+            g.products.remove(p)
+            g.lowest_total = None  # a smaller total isn't a new lowest price
+            s.commit()
+    return RedirectResponse(f"/g/{gid}", status_code=303)
+
+
+@app.post("/g/{gid}/rules")
+def save_group_rules(
+    request: Request,
+    gid: int,
+    name: str = Form(""),
+    target_price: str = Form(""),
+    drop_pct: str = Form(""),
+    notify_stock: bool = Form(False),
+    notify_atl: bool = Form(False),
+):
+    with Session() as s:
+        g = _get_group(s, gid)
+        try:
+            _set_alerts(g, target_price, drop_pct, notify_stock, notify_atl)
+        except Invalid as e:
+            s.rollback()
+            entered = {
+                "name": name,
+                "target_price": target_price,
+                "drop_pct": drop_pct,
+                "notify_stock": notify_stock,
+                "notify_atl": notify_atl,
+            }
+            return _invalid_page(
+                _render_group(request, gid, error=e, entered=entered, status_code=400),
+                f"/g/{gid}",
+            )
+        g.name = name.strip() or g.name
+        s.commit()
+    return RedirectResponse(f"/g/{gid}?saved=1", status_code=303)
+
+
+@app.post("/g/{gid}/delete")
+def delete_group(gid: int):
+    """Delete the group only: its products stay tracked."""
+    with Session() as s:
+        s.delete(_get_group(s, gid))
+        s.commit()
+    return RedirectResponse("/groups", status_code=303)
 
 
 # --- settings panel ------------------------------------------------------------------

@@ -90,7 +90,7 @@ code { font-size: 0.92em; background: var(--hover); padding: 0.1em 0.35em; borde
 
 /* --- buttons and fields ------------------------------------------------------------ */
 
-input:not([type="checkbox"]) {
+input:not([type="checkbox"]), select {
   font: inherit;
   color: var(--ink);
   background: var(--surface);
@@ -99,8 +99,9 @@ input:not([type="checkbox"]) {
   padding: 0.55rem 0.75rem;
   width: 100%;
   min-height: 2.6rem;
+  min-width: 0; /* a long product name in a <select> mustn't widen the page */
 }
-input:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px var(--ink); }
+input:focus, select:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px var(--ink); }
 input[aria-invalid="true"] { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad); }
 input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; flex: none; }
 

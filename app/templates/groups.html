@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Groups – Penny Raccoon{% endblock %}
+{% block main %}
+<div class="list-head">
+  <h1>Your groups{% if groups %} <span class="count">{{ groups|length }}</span>{% endif %}</h1>
+  <form class="add-shop" method="post" action="/groups">
+    <label for="group-name"><strong>New group</strong> <span class="hint">Products you'll buy together, like the parts of a PC. Raccoon watches their total.</span></label>
+    <div class="inline">
+      <input id="group-name" name="name" required autocomplete="off" placeholder="Name it, like “PC”">
+      <button>Create group</button>
+    </div>
+  </form>
+</div>
+
+{% if groups %}
+<table class="products">
+  <thead>
+    <tr>
+      <th scope="col" class="c-img"><span class="visually-hidden">Picture</span></th>
+      <th scope="col" class="c-name">Group</th>
+      <th scope="col" class="c-price num">Total</th>
+      <th scope="col" class="c-alert">Alert</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for g in groups %}{% set total = g.offer %}{% set cur = g.currency %}
+    {% set missing = g.products|selectattr("offer.price", "none")|list %}
+    {% set first = g.products|selectattr("image_url")|first %}
+    <tr>
+      <td class="c-img">{% if first %}<img class="thumb" src="/p/{{ first.id }}/image" alt="" loading="lazy">{% else %}<span class="thumb thumb--empty"></span>{% endif %}</td>
+      <td class="c-name">
+        <a class="name" href="/g/{{ g.id }}">{{ g.name }}</a>
+        <span class="meta">
+          <span>{{ g.products|length }} product{{ "s" if g.products|length != 1 }}</span>
+          {% if missing and g.products %}<span>{{ missing|length }} without a price</span>{% endif %}
+        </span>
+      </td>
+      <td class="c-price num">{{ total.price|money(cur) }}</td>
+      <td class="c-alert">
+        <a href="/g/{{ g.id }}#alerts" class="{{ 'alert-set' if g.target_price is not none or g.drop_pct else 'alert-none' }}">
+          {%- if g.target_price is not none %}≤ {{ g.target_price|money(cur) }}{% endif -%}
+          {%- if g.target_price is not none and g.drop_pct %} or {% endif -%}
+          {%- if g.drop_pct %}drop of {{ g.drop_pct }} %{% endif -%}
+          {%- if g.target_price is none and not g.drop_pct %}Set alert{% endif -%}
+        </a>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty empty--first">
+  {{ raccoon("sleep") }}
+  <div>
+    <h2>No groups yet</h2>
+    <p>Building a PC? Make a group called <strong>PC</strong>, add each part, and set a target for the total. Raccoon tells you when the whole build gets cheap enough.</p>
+    <p class="hint">A product can be in more than one group, and it stays in Your products too.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -13,6 +13,7 @@ from app import alerts
 from app.db import Domain, Listing, PricePoint, Product, Session, utcnow
 from app.extract import Extracted, cheapest, extract
 from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
+from app.format import money
 from app.stores import Store, host_of, load_stores, match_store
 
 log = logging.getLogger(__name__)
@@ -226,6 +227,7 @@ async def _check(listing_id: int) -> None:
                 )
         else:
             before, lowest_before = p.offer, p.lowest_price
+            groups_before = [(g, g.offer) for g in p.groups]
             in_stock = (
                 ex.in_stock
                 if ex.in_stock is not None
@@ -270,6 +272,27 @@ async def _check(listing_id: int) -> None:
             ):
                 where = f"Cheapest at {best.domain}: {best.url}" if best else url
                 to_send.append((p.title or domain, "\n".join(why) + f"\n{where}"))
+            # Each group this product is in: the same rules, on the total.
+            for g, g_before in groups_before:
+                total = g.offer
+                rules = alerts.Rules(
+                    g.target_price, g.drop_pct, g.notify_stock, g.notify_atl
+                )
+                if why := alerts.reasons(
+                    g_before, total, g.lowest_total, rules, g.currency
+                ):
+                    items = [
+                        f"{q.title or q.listings[0].domain}: {money(q.best.last_price, q.best.currency)} at {q.best.domain}"
+                        for q in g.products
+                        if q.best
+                    ]
+                    to_send.append((g.name, "\n".join(why + items)))
+                if total.price is not None:
+                    g.lowest_total = (
+                        total.price
+                        if g.lowest_total is None
+                        else min(total.price, g.lowest_total)
+                    )
         s.commit()
 
     for title, body in to_send:

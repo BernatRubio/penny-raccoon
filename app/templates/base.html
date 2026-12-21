@@ -33,6 +33,7 @@
       </form>
       <nav class="nav" aria-label="Main">
         <a href="/"{% if request.url.path == "/" or request.url.path.startswith("/p/") %} aria-current="page"{% endif %}>Products</a>
+        <a href="/groups"{% if request.url.path == "/groups" or request.url.path.startswith("/g/") %} aria-current="page"{% endif %}>Groups</a>
       </nav>
       {#- A button, not a tab: it opens the Settings panel over the current page. #}
       <button type="button" class="settings-btn" data-open-settings aria-haspopup="dialog" aria-controls="settings">

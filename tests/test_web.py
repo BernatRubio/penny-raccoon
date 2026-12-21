@@ -6,10 +6,10 @@ from decimal import Decimal as D
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app import main
-from app.db import Listing, NotifyTarget, PricePoint, Product, Session, utcnow
+from app.db import Group, Listing, NotifyTarget, PricePoint, Product, Session, utcnow
 from app.format import TZ, money
 from app.history import ProductHistory
 
@@ -38,6 +38,7 @@ def stash(monkeypatch):
     now = utcnow()
     with Session() as s:
         s.execute(delete(Product))
+        s.execute(delete(Group))
         s.execute(delete(NotifyTarget))
 
         def product(name, history):
@@ -379,6 +380,82 @@ def test_merge_keeps_the_target_name_and_alerts(stash):
     _, rows = rows_by_title(stash - timedelta(hours=10))
     # 30 € was already the best before "cheaper" dropped to 40 €
     assert "cheaper" not in rows and rows["same"].move is None
+
+
+def group_of():
+    with Session() as s:
+        g = s.scalar(select(Group))
+        return g and (g.name, sorted(p.name for p in g.products), g.lowest_total)
+
+
+def test_groups(stash):
+    ids = ids_by_name()
+    assert "No groups yet" in client.get("/groups").text
+    r = client.post(
+        "/groups", data={"name": " PC "}, headers=ORIGIN, follow_redirects=False
+    )
+    gid = int(r.headers["location"].removeprefix("/g/"))
+    # pick a product you track, or paste its link (a link already tracked adds that product)
+    client.post(f"/g/{gid}/items", data={"product": ids["cheaper"]}, headers=ORIGIN)
+    client.post(
+        f"/g/{gid}/items", data={"urls": "https://shop.test/pricier"}, headers=ORIGIN
+    )
+    assert group_of() == ("PC", ["cheaper", "pricier"], None)
+    # 40 € + 12 €
+    assert "52,00\u00a0€" in client.get(f"/g/{gid}").text
+    assert "52,00\u00a0€" in client.get("/groups").text
+
+    # an item nobody sells: no total, and the page says what it waits for
+    with Session() as s:
+        s.get(Product, ids["same"]).listings[0].last_in_stock = False
+        s.commit()
+    client.post(f"/g/{gid}/items", data={"product": ids["same"]}, headers=ORIGIN)
+    page = client.get(f"/g/{gid}").text
+    assert "Waiting for" in page and "<strong>same</strong> (out of stock)" in page
+    assert "52,00" not in page
+
+    r = client.post(f"/g/{gid}/items", data={"urls": "nope"}, headers=ORIGIN)
+    assert r.status_code == 400 and 'id="item-error"' in r.text
+
+    r = client.post(
+        f"/g/{gid}/rules", data={"name": "PC", "target_price": "cheap"}, headers=ORIGIN
+    )
+    assert r.status_code == 400 and r.headers["HX-Push-Url"] == f"/g/{gid}"
+    assert (
+        'name="target_price" inputmode="decimal" autocomplete="off" value="cheap" aria-invalid="true"'
+        in r.text
+    )
+    client.post(
+        f"/g/{gid}/rules",
+        data={"name": "Gaming PC", "target_price": "50", "notify_atl": "true"},
+        headers=ORIGIN,
+    )
+    with Session() as s:
+        g = s.get(Group, gid)
+        assert (g.target_price, g.notify_stock, g.notify_atl) == (D(50), False, True)
+
+    def set_lowest():
+        with Session() as s:
+            s.get(Group, gid).lowest_total = D(1)
+            s.commit()
+
+    # any change of items starts the lowest total afresh, or a smaller group would look like a new lowest price
+    set_lowest()
+    client.post(f"/g/{gid}/items/{ids['same']}/delete", headers=ORIGIN)
+    assert group_of() == ("Gaming PC", ["cheaper", "pricier"], None)
+    set_lowest()
+    client.post(f"/p/{ids['cheaper']}/delete", headers=ORIGIN)
+    assert group_of() == ("Gaming PC", ["pricier"], None)
+    # merging a product keeps it in its groups, as the product it merged into
+    set_lowest()
+    client.post(
+        f"/p/{ids['pricier']}/merge", data={"into": ids["restocked"]}, headers=ORIGIN
+    )
+    assert group_of() == ("Gaming PC", ["restocked"], None)
+
+    client.post(f"/g/{gid}/delete", headers=ORIGIN)
+    assert group_of() is None
+    assert set(ids_by_name()) == {"restocked", "same"}  # the products stay
 
 
 def test_chart_shows_every_shop_and_when_nobody_had_stock(stash):
