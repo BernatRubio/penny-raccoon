@@ -61,7 +61,7 @@ One container, about 100 MB of memory, your data in a single SQLite file. Works 
     </tr>
     <tr>
         <td width="50%" align="center" valign="top"><img src="docs/screenshots/shops.png" width="400" alt="Where to buy: Amazon marked cheapest at 34,63 €, down 37 % in 30 days, and a second shop at 36,99 €, each with a 90-day trend line and a Buy button"></td>
-        <td width="50%" valign="top"><b>Where to buy</b><ul><li>Paste another shop's link to compare, or group two products you already track</li><li>In stock first, cheapest on top, with a Buy button for each</li><li>Each shop shows its 30-day change, a 90-day trend line, stock, lowest price and last check</li><li>Each shop keeps one colour in the list, the legend and the chart</li></ul></td>
+        <td width="50%" valign="top"><b>Where to buy</b><ul><li>Paste another shop's link to compare, or merge two products you already track</li><li>In stock first, cheapest on top, with a Buy button for each</li><li>Each shop shows its 30-day change, a 90-day trend line, stock, lowest price and last check</li><li>Each shop keeps one colour in the list, the legend and the chart</li></ul></td>
     </tr>
 </table>
 

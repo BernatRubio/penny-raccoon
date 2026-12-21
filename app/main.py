@@ -470,8 +470,8 @@ def remove_shop(pid: int, lid: int):
     return RedirectResponse(f"/p/{pid}#shops", status_code=303)
 
 
-@app.get("/p/{pid}/group", response_class=HTMLResponse)
-def group_page(request: Request, pid: int):
+@app.get("/p/{pid}/merge", response_class=HTMLResponse)
+def merge_page(request: Request, pid: int):
     with Session() as s:
         p = _get(s, pid)
         others = s.scalars(
@@ -480,11 +480,11 @@ def group_page(request: Request, pid: int):
             .where(Product.id != pid)
             .order_by(Product.created_at.desc())
         ).all()
-    return templates.TemplateResponse(request, "group.html", {"p": p, "others": others})
+    return templates.TemplateResponse(request, "merge.html", {"p": p, "others": others})
 
 
-@app.post("/p/{pid}/group")
-def group(pid: int, into: int = Form(...)):
+@app.post("/p/{pid}/merge")
+def merge(pid: int, into: int = Form(...)):
     """Move this product's shops into product `into`, which keeps its name and alerts."""
     with Session() as s:
         p, target = _get(s, pid), _get(s, into)

@@ -356,14 +356,14 @@ def test_add_and_remove_shops(stash):
         ]
 
 
-def test_group_keeps_the_target_name_and_alerts(stash):
+def test_merge_keeps_the_target_name_and_alerts(stash):
     ids = ids_by_name()
     with Session() as s:
         s.get(Product, ids["same"]).target_price = D(25)
         s.commit()
-    assert "cheaper" in client.get(f"/p/{ids['same']}/group").text
+    assert "cheaper" in client.get(f"/p/{ids['same']}/merge").text
     r = client.post(
-        f"/p/{ids['cheaper']}/group",
+        f"/p/{ids['cheaper']}/merge",
         data={"into": ids["same"]},
         headers=ORIGIN,
         follow_redirects=False,

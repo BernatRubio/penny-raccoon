@@ -412,15 +412,15 @@ a.btn-small.is-primary:hover { background: color-mix(in srgb, var(--ink) 85%, va
 .add-shop { display: grid; gap: 0.45rem; }
 .add-shop label .hint { display: block; font-weight: 400; }
 
-/* group page */
-.group-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
-.group-option {
+/* merge page */
+.merge-form fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.merge-option {
   display: grid; grid-template-columns: auto 2.75rem minmax(0, 1fr); gap: 0.75rem; align-items: center;
   padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 0.6rem; background: var(--surface); cursor: pointer;
 }
-.group-option:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
-.group-option input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; }
-.group-form .actions { margin-top: 1rem; align-items: center; }
+.merge-option:has(input:checked) { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.merge-option input { width: 1.1rem; height: 1.1rem; accent-color: var(--ink); margin: 0; }
+.merge-form .actions { margin-top: 1rem; align-items: center; }
 .btn-link { color: var(--muted); }
 .narrow { max-width: 44rem; display: grid; gap: 1.25rem; }
 .lead { color: var(--muted); }
