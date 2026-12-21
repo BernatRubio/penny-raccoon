@@ -2,7 +2,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from app.alerts import Rules, reasons
+from app.alerts import Rules, for_change, reasons
+from app.db import Group, Listing, Product
 from app.history import Best
 
 
@@ -94,3 +95,40 @@ def test_message_is_readable():
         Best(D(60), True), Best(D("45.5"), True), None, Rules(target_price=D(50)), "EUR"
     )
     assert msg == "Price is 45,50\u00a0€, at or below your target of 50,00\u00a0€"
+
+
+def test_a_group_alerts_on_its_total_and_starts_afresh_when_its_items_change():
+    def product(pid, name, price):
+        shop = Listing(id=pid, url=f"https://shop.test/{name}", domain="shop.test")
+        shop.currency, shop.last_price, shop.last_in_stock = "EUR", D(price), True
+        return Product(
+            id=pid, name=name, notify_stock=False, notify_atl=False, listings=[shop]
+        )
+
+    cpu, case = product(1, "CPU", "45"), product(2, "Case", "50")
+    pc = Group(
+        name="PC",
+        target_price=D(100),
+        drop_pct=None,
+        notify_stock=True,
+        notify_atl=True,
+    )
+    pc.products = [cpu, case]
+    pc.saw_total(D(110))
+    # the CPU went from 60 to 45: no product rules, but the total crosses the target and is the lowest yet
+    [(title, body)] = for_change(
+        cpu.listings[0], Best(D(60), True), D(60), [(pc, Best(D(110), True))]
+    )
+    assert title == "PC"
+    assert (
+        "at or below your target of 100,00" in body
+        and "Lowest price seen so far: 95,00" in body
+    )
+    assert "Case: 50,00\u00a0€ at shop.test" in body
+    # a group with other items has no lowest total yet: 45 isn't a new low, just a smaller group
+    pc.products = [cpu]
+    assert pc.lowest is None
+    [(_, body)] = for_change(
+        cpu.listings[0], Best(D(60), True), D(60), [(pc, Best(D(110), True))]
+    )
+    assert "Lowest" not in body

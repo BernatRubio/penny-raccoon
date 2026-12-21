@@ -12,8 +12,7 @@ from sqlalchemy import select
 from app import alerts
 from app.db import Domain, Listing, PricePoint, Product, Session, utcnow
 from app.extract import Extracted, cheapest, extract
-from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
-from app.format import money
+from app.fetch import FetchError, Page, blocked_reason, fetch_browser, fetch_http
 from app.stores import Store, host_of, load_stores, match_store
 
 log = logging.getLogger(__name__)
@@ -28,6 +27,7 @@ _browser_slots = asyncio.Semaphore(1)
 _domain_locks: dict[str, asyncio.Lock] = {}
 _domain_last: dict[str, float] = {}
 _in_flight: set[int] = set()
+_tasks: set[asyncio.Task] = set()
 
 STORES: list[Store] = load_stores()
 
@@ -55,6 +55,23 @@ async def _polite(domain: str):
         _domain_last[domain] = time.monotonic()
 
 
+def in_background(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _tasks.add(task)  # keep a reference so the task isn't garbage-collected mid-run
+    task.add_done_callback(_tasks.discard)
+    return task
+
+
+async def fetch_page(url: str, mode: str, wait_for: str | None = None) -> Page:
+    """Fetch `url` in `mode` ("http" or "browser"), spaced from the last request to its shop and within the slots."""
+    await _polite(host_of(url))
+    if mode == "http":
+        async with _http_slots:
+            return await fetch_http(url)
+    async with _browser_slots:
+        return await fetch_browser(url, wait_for)
+
+
 async def with_offers(
     ex: Extracted, url: str, store: Store | None, mode: str
 ) -> Extracted:
@@ -66,14 +83,8 @@ async def with_offers(
         or not (offers_url := store.offers_page(url))
     ):
         return ex
-    await _polite(host_of(url))
     try:
-        if mode == "http":
-            async with _http_slots:
-                page = await fetch_http(offers_url)
-        else:
-            async with _browser_slots:
-                page = await fetch_browser(offers_url)
+        page = await fetch_page(offers_url, mode)
     except FetchError:
         return ex  # the page's own reading still stands
     if not blocked_reason(page.status, page.html):
@@ -89,17 +100,14 @@ async def read_product(
         or learned_mode
         or "auto"
     )
-    domain = host_of(url)
     problem = None
     reachable = (
         True  # a network error says nothing about whether the shop blocks plain HTTP
     )
 
     if mode in ("auto", "http"):
-        await _polite(domain)
         try:
-            async with _http_slots:
-                page = await fetch_http(url)
+            page = await fetch_page(url, "http")
             problem = blocked_reason(page.status, page.html)
             if not problem:
                 ex = await with_offers(
@@ -117,10 +125,8 @@ async def read_product(
         if mode == "http":
             return Reading(None, "http", problem)
 
-    await _polite(domain)
     try:
-        async with _browser_slots:
-            page = await fetch_browser(url, store.wait_for if store else None)
+        page = await fetch_page(url, "browser", store.wait_for if store else None)
     except FetchError as e:
         return Reading(None, "browser", f"{problem}. {e}" if problem else str(e))
     if reason := blocked_reason(page.status, page.html):
@@ -259,40 +265,9 @@ async def _check(listing_id: int) -> None:
                 s.merge(Domain(domain=domain, learned_fetch_mode="browser"))
 
             # Alerts look at the product's best offer across all its shops, before and after this check.
-            rules = alerts.Rules(
-                p.target_price, p.drop_pct, p.notify_stock, p.notify_atl
-            )
-            best = p.best
-            if why := alerts.reasons(
-                before,
-                p.offer,
-                lowest_before,
-                rules,
-                best.currency if best else l.currency,
-            ):
-                where = f"Cheapest at {best.domain}: {best.url}" if best else url
-                to_send.append((p.title or domain, "\n".join(why) + f"\n{where}"))
-            # Each group this product is in: the same rules, on the total.
-            for g, g_before in groups_before:
-                total = g.offer
-                rules = alerts.Rules(
-                    g.target_price, g.drop_pct, g.notify_stock, g.notify_atl
-                )
-                if why := alerts.reasons(
-                    g_before, total, g.lowest_total, rules, g.currency
-                ):
-                    items = [
-                        f"{q.title or q.listings[0].domain}: {money(q.best.last_price, q.best.currency)} at {q.best.domain}"
-                        for q in g.products
-                        if q.best
-                    ]
-                    to_send.append((g.name, "\n".join(why + items)))
-                if total.price is not None:
-                    g.lowest_total = (
-                        total.price
-                        if g.lowest_total is None
-                        else min(total.price, g.lowest_total)
-                    )
+            to_send += alerts.for_change(l, before, lowest_before, groups_before)
+            for g, _ in groups_before:
+                g.saw_total(g.offer.price)
         s.commit()
 
     for title, body in to_send:

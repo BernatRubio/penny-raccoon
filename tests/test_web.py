@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app import main
+from app import checker, main, products
 from app.db import Group, Listing, NotifyTarget, PricePoint, Product, Session, utcnow
 from app.format import TZ, money
 from app.history import ProductHistory
@@ -34,7 +34,7 @@ def test_money(amount, cur, text):
 @pytest.fixture
 def stash(monkeypatch):
     # don't fetch anything
-    monkeypatch.setattr(main, "_spawn", lambda coro: coro.close())
+    monkeypatch.setattr(checker, "in_background", lambda coro: coro.close())
     now = utcnow()
     with Session() as s:
         s.execute(delete(Product))
@@ -226,7 +226,7 @@ def test_add_share_and_csrf(stash, monkeypatch):
         assert url == "https://amzn.eu/d/5hXyZab"
         return "https://www.amazon.es/Thing/dp/B09B8X9RGM?ref_=x"
 
-    monkeypatch.setattr(main, "final_url", follow)
+    monkeypatch.setattr(products, "final_url", follow)
     r = client.post(
         "/share",
         data={"text": "Mira https://amzn.eu/d/5hXyZab"},
@@ -385,7 +385,7 @@ def test_merge_keeps_the_target_name_and_alerts(stash):
 def group_of():
     with Session() as s:
         g = s.scalar(select(Group))
-        return g and (g.name, sorted(p.name for p in g.products), g.lowest_total)
+        return g and (g.name, sorted(p.name for p in g.products), g.lowest)
 
 
 def test_groups(stash):
@@ -436,7 +436,7 @@ def test_groups(stash):
 
     def set_lowest():
         with Session() as s:
-            s.get(Group, gid).lowest_total = D(1)
+            s.get(Group, gid).saw_total(D(1))
             s.commit()
 
     # any change of items starts the lowest total afresh, or a smaller group would look like a new lowest price
@@ -452,10 +452,19 @@ def test_groups(stash):
         f"/p/{ids['pricier']}/merge", data={"into": ids["restocked"]}, headers=ORIGIN
     )
     assert group_of() == ("Gaming PC", ["restocked"], None)
+    # so does moving a product's last shop to another product: that's a merge too
+    set_lowest()
+    client.post(
+        f"/p/{ids['same']}/shops",
+        # both of its shops, since the merge above
+        data={"urls": "https://shop.test/restocked https://shop.test/pricier"},
+        headers=ORIGIN,
+    )
+    assert group_of() == ("Gaming PC", ["same"], None)
 
     client.post(f"/g/{gid}/delete", headers=ORIGIN)
     assert group_of() is None
-    assert set(ids_by_name()) == {"restocked", "same"}  # the products stay
+    assert set(ids_by_name()) == {"same"}  # the products stay
 
 
 def test_chart_shows_every_shop_and_when_nobody_had_stock(stash):

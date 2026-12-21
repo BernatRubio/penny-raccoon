@@ -70,6 +70,39 @@ def reasons(
     return out
 
 
+def for_change(
+    listing, before: Best, lowest_before, groups_before
+) -> list[tuple[str, str]]:
+    """The (title, body) alerts after a check moved `listing`'s product from best offer `before` (its lowest price
+    then: `lowest_before`), and each group in `groups_before` [(group, its total before)] from its own total."""
+    out = []
+    p, best = listing.product, listing.product.best
+    if why := reasons(
+        before,
+        p.offer,
+        lowest_before,
+        _rules(p),
+        best.currency if best else listing.currency,
+    ):
+        where = f"Cheapest at {best.domain}: {best.url}" if best else listing.url
+        out.append((p.title or listing.domain, "\n".join(why) + f"\n{where}"))
+    # Each group this product is in: the same rules, on the total.
+    for g, g_before in groups_before:
+        if why := reasons(g_before, g.offer, g.lowest, _rules(g), g.currency):
+            items = [
+                f"{q.title or q.listings[0].domain}: {money(q.best.last_price, q.best.currency)} at {q.best.domain}"
+                for q in g.products
+                if q.best
+            ]
+            out.append((g.name, "\n".join(why + items)))
+    return out
+
+
+def _rules(o) -> Rules:
+    """The alert rules of a product or a group: both have the same four fields."""
+    return Rules(o.target_price, o.drop_pct, o.notify_stock, o.notify_atl)
+
+
 def env_urls() -> list[str]:
     return os.environ.get("NOTIFY_URLS", "").replace(",", " ").split()
 

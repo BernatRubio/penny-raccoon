@@ -150,8 +150,9 @@ class Group(Base):
     drop_pct: Mapped[int | None] = mapped_column(Integer)
     notify_stock: Mapped[bool] = mapped_column(Boolean, default=True)
     notify_atl: Mapped[bool] = mapped_column(Boolean, default=True)
-    # the lowest total seen with the current items; reset whenever they change
+    # the lowest total seen, and the product ids it was a total of: read it through `lowest`
     lowest_total: Mapped[Decimal | None] = mapped_column(Money)
+    lowest_total_of: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     products: Mapped[list[Product]] = relationship(
@@ -168,6 +169,22 @@ class Group(Base):
         if offers and all(o.price is not None for o in offers):
             return Best(sum((o.price for o in offers), Decimal(0)), True)
         return Best(None, False if any(o.in_stock is False for o in offers) else None)
+
+    @property
+    def _items(self) -> str:
+        return ",".join(str(i) for i in sorted(p.id for p in self.products))
+
+    @property
+    def lowest(self) -> Decimal | None:
+        """The lowest total seen with today's items. Any change of items (added, removed, merged, deleted, even by a
+        database cascade) starts afresh: a smaller group isn't a new lowest price, a bigger one isn't a price rise."""
+        return self.lowest_total if self.lowest_total_of == self._items else None
+
+    def saw_total(self, total: Decimal | None) -> None:
+        if total is not None:
+            low = self.lowest
+            self.lowest_total = total if low is None else min(total, low)
+            self.lowest_total_of = self._items
 
     @property
     def currency(self) -> str | None:

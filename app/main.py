@@ -2,7 +2,6 @@ import asyncio
 import base64
 import logging
 import os
-import re
 import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -15,10 +14,9 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from app import alerts, checker
+from app import alerts, checker, products
 from app.db import (
     Group,
     Listing,
@@ -30,10 +28,9 @@ from app.db import (
     utcnow,
 )
 from app.extract import parse_price
-from app.fetch import FetchError, fetch_image, final_url
+from app.fetch import FetchError, fetch_image
 from app.format import JINJA_FILTERS, TZ
 from app.history import Move, ProductHistory, Verdict
-from app.stores import clean_url, host_of, match_store
 
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO"),
@@ -44,7 +41,6 @@ log = logging.getLogger("penny")
 APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 HERE = Path(__file__).parent
 templates = Jinja2Templates(HERE / "templates")
-_tasks: set[asyncio.Task] = set()
 # No user data here, and browsers fetch the manifest and icons without credentials when installing the app.
 PUBLIC_PATHS = ("/healthz", "/static/", "/manifest.webmanifest", "/sw.js")
 NEW_VISIT_AFTER = timedelta(minutes=30)
@@ -93,66 +89,6 @@ async def basic_auth(request: Request, call_next):
                 headers={"WWW-Authenticate": 'Basic realm="Penny Raccoon"'},
             )
     return await call_next(request)
-
-
-def _spawn(coro) -> asyncio.Task:
-    task = asyncio.create_task(coro)
-    _tasks.add(task)  # keep a reference so the task isn't garbage-collected mid-run
-    task.add_done_callback(_tasks.discard)
-    return task
-
-
-async def add_urls(
-    text: str, to_product: int | None = None
-) -> tuple[list[int], list[str]]:
-    """Track every link in `text`: as new products, or as more shops of product `to_product`.
-    Returns (ids of the products involved, error messages)."""
-    ids, errors = [], []
-    for raw in re.findall(r"https?://\S+", text or ""):
-        store = match_store(raw, checker.STORES)
-        if store and store.canonical_pattern and not store.canonicalize(raw):
-            # A short link (amzn.eu/d/…): store the product page it leads to, so both links are one product.
-            raw = await final_url(raw)
-            store = match_store(raw, checker.STORES)
-        try:
-            url = clean_url(raw, store)
-        except ValueError as e:
-            errors.append(str(e))
-            continue
-        with Session() as s:
-            existing = s.scalar(select(Listing).where(Listing.url == url))
-            if existing and (to_product is None or existing.product_id == to_product):
-                ids.append(existing.product_id)
-                continue
-            # already tracked as another product: move that shop here
-            if existing and to_product is not None:
-                old = existing.product
-                existing.product_id = to_product
-                s.flush()
-                s.refresh(old)
-                if not old.listings:
-                    s.delete(old)
-                s.commit()
-                ids.append(to_product)
-                continue
-            listing = Listing(url=url, domain=host_of(url))
-            if to_product is None:
-                s.add(Product(listings=[listing]))
-            else:
-                listing.product_id = to_product
-                s.add(listing)
-            try:
-                s.commit()
-            except IntegrityError:  # the same link twice in one paste
-                s.rollback()
-                continue
-            ids.append(listing.product_id)
-            _spawn(checker.check_listing(listing.id))
-    if not ids and not errors:
-        errors.append(
-            "No web address found. Paste a product link starting with https://"
-        )
-    return ids, errors
 
 
 # --- the product table ----------------------------------------------------------------
@@ -323,7 +259,7 @@ def _back(next_url: str, fallback: str) -> RedirectResponse:
 
 @app.post("/products")
 async def create_products(request: Request, urls: str = Form("")):
-    ids, errors = await add_urls(urls)
+    ids, errors = await products.add_urls(urls)
     if len(ids) == 1 and not errors:
         return RedirectResponse(f"/p/{ids[0]}", status_code=303)
     if errors:
@@ -342,7 +278,7 @@ async def create_products(request: Request, urls: str = Form("")):
 @app.post("/share")
 async def share(url: str = Form(""), text: str = Form(""), title: str = Form("")):
     # Android puts the shared link in `text` for most apps, in `url` for some.
-    ids, _ = await add_urls(f"{url} {text}")
+    ids, _ = await products.add_urls(f"{url} {text}")
     return RedirectResponse(f"/p/{ids[0]}" if ids else "/", status_code=303)
 
 
@@ -450,7 +386,7 @@ async def not_found(request: Request, exc):
 @app.post("/p/{pid}/check")
 async def check_now(pid: int, next: str = Form("")):
     # Behind a busy shop queue a check can take minutes: stop waiting before a proxy times out; it keeps running.
-    await asyncio.wait({_spawn(checker.check_product(pid))}, timeout=45)
+    await asyncio.wait({checker.in_background(checker.check_product(pid))}, timeout=45)
     return _back(next, f"/p/{pid}")
 
 
@@ -458,7 +394,7 @@ async def check_now(pid: int, next: str = Form("")):
 async def add_shop(request: Request, pid: int, urls: str = Form("")):
     with Session() as s:
         _get(s, pid)
-    _, errors = await add_urls(urls, to_product=pid)
+    _, errors = await products.add_urls(urls, to_product=pid)
     if errors:
         page = _render_product(
             request, pid, shop_error=errors[0], shop_entered=urls, status_code=400
@@ -499,15 +435,7 @@ def merge(pid: int, into: int = Form(...)):
         p, target = _get(s, pid), _get(s, into)
         if p.id == target.id:
             return RedirectResponse(f"/p/{pid}", status_code=303)
-        for listing in list(p.listings):
-            listing.product_id = target.id
-        for g in p.groups:  # the groups it was in now hold the merged product
-            g.lowest_total = None
-            if target not in g.products:
-                g.products.append(target)
-        s.flush()
-        s.expire(p, ["listings"])
-        s.delete(p)
+        products.merge(s, p, target)  # the groups it was in now hold `target`
         s.commit()
     return RedirectResponse(f"/p/{into}#shops", status_code=303)
 
@@ -602,10 +530,7 @@ def save_rules(
 @app.post("/p/{pid}/delete")
 def delete(pid: int):
     with Session() as s:
-        p = _get(s, pid)
-        for g in p.groups:  # a smaller total isn't a new lowest price
-            g.lowest_total = None
-        s.delete(p)
+        s.delete(_get(s, pid))
         s.commit()
     return RedirectResponse("/", status_code=303)
 
@@ -689,7 +614,7 @@ async def add_items(
     """Add a product you track (`product`), or the products behind pasted links (`urls`, tracked if new)."""
     with Session() as s:
         _get_group(s, gid)
-    ids, errors = await add_urls(urls) if urls.strip() else ([], [])
+    ids, errors = await products.add_urls(urls) if urls.strip() else ([], [])
     if product.isdecimal():
         ids.append(int(product))
     with Session() as s:
@@ -697,7 +622,6 @@ async def add_items(
         for p in s.scalars(select(Product).where(Product.id.in_(ids))):
             if p not in g.products:
                 g.products.append(p)
-                g.lowest_total = None  # a bigger total isn't a price rise
         s.commit()
     if errors:
         page = _render_group(
@@ -713,7 +637,6 @@ def remove_item(gid: int, pid: int):
         g = _get_group(s, gid)
         if p := next((p for p in g.products if p.id == pid), None):
             g.products.remove(p)
-            g.lowest_total = None  # a smaller total isn't a new lowest price
             s.commit()
     return RedirectResponse(f"/g/{gid}", status_code=303)
 

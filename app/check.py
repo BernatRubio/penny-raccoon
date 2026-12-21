@@ -8,9 +8,9 @@ import asyncio
 import gzip
 import re
 
-from app.checker import with_offers
+from app.checker import fetch_page, with_offers
 from app.extract import extract
-from app.fetch import FetchError, blocked_reason, fetch_browser, fetch_http
+from app.fetch import FetchError, blocked_reason
 from app.stores import clean_url, load_stores, match_store
 
 
@@ -46,11 +46,7 @@ async def main() -> None:
         f"url:     {url}\nstore:   {store.name if store else '(generic)'}  config fetch={store.fetch if store else 'auto'}"
     )
     try:
-        page = await (
-            fetch_browser(url, store.wait_for if store else None)
-            if args.mode == "browser"
-            else fetch_http(url)
-        )
+        page = await fetch_page(url, args.mode, store.wait_for if store else None)
     except FetchError as e:
         raise SystemExit(f"fetch:   failed: {e}")
     print(f"fetch:   {page.mode}, HTTP {page.status}, {len(page.html):,} bytes")
